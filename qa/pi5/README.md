@@ -41,3 +41,9 @@ Run the additional inert-view tests without importing the live backend.
     FENNEC_ROOT=. python3 -B qa/pi5/recovery_display.py
 
 The second command uses the same Chromium and Jinja interpreter options as the earlier display tests. It checks link bounds, keyboard focus and mocked GET navigation on local and remote recovery fixtures at three viewport sizes. Real setting mutations, engine loading, and hardware are outside these tests.
+
+## Shared stop safety (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_stop_safety.py
+
+The test extracts only the generic stop guard and uses dummy service names and mock command outcomes. It never imports an operational engine or issues a real service command. It checks refusal on missing targets and failed stop results, unchanged ordering on the existing success path, and the absence of an enclosing catch in direct callers. This does not establish process exit, new activity eligibility, or coverage of every request path.

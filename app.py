@@ -432,8 +432,16 @@ def start(mode):
         _systemctl("start", service)
 
 def stop(mode):
-    for service in reversed(SERVICES.get(mode, [])):
-        _systemctl("stop", service)
+    # A missing target or a failed stop must never permit a subsequent action.
+    services = SERVICES.get(mode, [])
+    if not services:
+        abort(503, description="No stop target for the selected activity. Request blocked.")
+    stopped = True
+    for service in reversed(services):
+        if not _systemctl("stop", service):
+            stopped = False
+    if not stopped:
+        abort(503, description="Previous activity stop not confirmed. Request blocked.")
 
 def is_active(service):
     try:

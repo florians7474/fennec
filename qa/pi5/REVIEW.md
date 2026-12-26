@@ -58,3 +58,13 @@ The 72 original assertions and the 12 recovery assertions are retained. The two 
 | Recovery display, new synthetic checks | 6/6 |
 
 Every previously passing test still passes. The new core checks detect the original missing connection-fallback and local settings-link defects on `232305f` (one error and two failed subcases on that snapshot). On the follow-up all pass. The original source-architecture tests remain unchanged and continue to report the two known failures. No claim is made of full application or process isolation.
+
+## Exclusive activity policy clarified
+
+The owner clarified that a read-only viewer may remain accessible during an activity, while conflicting active operations must be mutually exclusive. The original source heuristic requiring zero calls to a shared stop function no longer represents that design requirement. Its assertion and result are retained for historical comparison. Presence of a shared stop call does not prove that the preceding operation actually stopped or that every transition is covered.
+
+The shared stop guard previously discarded the boolean result of each stop request. It now refuses the encompassing request (HTTP 503) if no stop target exists or if any of the existing stop requests returned failure. The other existing stop requests are still attempted in their original order. Success behavior is unchanged. No new start operations, new stop call sites, engine changes, viewer data changes or new lifecycle automation were introduced.
+
+The regression checks exercise a generic dummy service mapping and mocked stop outcomes. On the preceding commit `4df34a8`, five of the six initial assertions failed and the existing success assertion passed. On this follow-up, all six pass. A seventh conservative source assertion confirms direct callers do not enclose the stop request in a local catch. These checks do not prove that a successful command implies complete process exit, cover thread-backed activities, or establish that a previous activity is stopped on every possible transition. The existing read-only view checks remain unchanged. Live concurrent operation and complete lifecycle exclusivity remain unverified. Only the guard failure behavior is validated here.
+
+The mock-only stop safety tests are also executed by the existing CI workflow. Earlier checks have not been removed or weakened.

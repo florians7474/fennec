@@ -34,6 +34,9 @@ jobs:
       - name: Verify locked external sources
         run: bash scripts/verify-sources.sh
 
+      - name: Verify the shared stop safety guard (mock services only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_stop_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 
