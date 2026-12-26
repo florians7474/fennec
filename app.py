@@ -508,6 +508,27 @@ _UNVERIFIED_REMOTE_ACTIONS = frozenset({
     'hugin_msf_scan', 'hugin_msf_connect', 'hugin_run', 'hugin_session_run',
 })
 
+# Only known stop-only endpoints and explicit intents get priority. Mixed
+# routes cannot gain priority by merely adding an unrelated query parameter.
+_STOP_ONLY_ENDPOINTS = frozenset({
+    'crack_stop', 'wps_stop', 'mirage_stop', 'mirage_deauth_stop',
+    'vigie_monitor_stop', 'connection_stop', 'connection_recover',
+    'hugin_msf_disconnect',
+})
+_STOP_INTENT_ENDPOINTS = frozenset({'scoutchi_toggle', 'mole_toggle', 'mole_relay'})
+
+
+def _explicit_stop_request():
+    endpoint = request.endpoint
+    if endpoint in _STOP_ONLY_ENDPOINTS:
+        return True
+    if (getattr(request, 'args', {}) or {}).get('intent') != 'stop':
+        return False
+    if endpoint in _STOP_INTENT_ENDPOINTS:
+        return True
+    return endpoint == 'toggle' and (getattr(request, 'view_args', None) or {}).get('name') == 'bjorn'
+
+
 @app.before_request
 def _protect_activity_transition():
     endpoint = request.endpoint
@@ -516,16 +537,30 @@ def _protect_activity_transition():
         abort(code, description=reason)
     if endpoint not in _ACTIVITY_TRANSITIONS:
         return
-    if not _activity_transition.acquire():
-        abort(409, description="Another activity transition is in progress. Request blocked.")
+    stopping = _explicit_stop_request()
+    if stopping:
+        # Do not let an invalid local recovery token monopolize the stop queue.
+        if endpoint == 'connection_recover' and not _is_local():
+            abort(403)
+        if endpoint in ('connection_recover', 'connection_stop'):
+            _check_allowed_token()
+        if not _activity_transition.acquire_stop():
+            message = "Stop not executed: another transition has not finished. Retry Stop."
+            if endpoint in ('crack_stop', 'vigie_monitor_stop'):
+                return jsonify({"ok": False, "active": None, "error": message}), 503
+            return render_template("stop_pending.html", message=message), 503, {"Cache-Control": "no-store"}
+    elif not _activity_transition.acquire():
+        abort(409, description="Another activity transition or Stop is in progress. Request blocked.")
     g.activity_transition_held = True
-    if _activity_transition.has_pending:
+    g.activity_stop_only = stopping
+    if not stopping and _activity_transition.has_pending:
         _activity_transition.observe(_activity_states())
 
 @app.teardown_request
 def _release_activity_transition(error):
     if getattr(g, 'activity_transition_held', False):
         g.activity_transition_held = False
+        g.activity_stop_only = False
         _activity_transition.release()
 
 
@@ -544,6 +579,8 @@ def _activity_states():
 def _require_activity_idle(owner, *, reserve=True):
     if not has_request_context() or not getattr(g, 'activity_transition_held', False):
         abort(503, description="Activity safety guard is not held. Request blocked.")
+    if getattr(g, 'activity_stop_only', False):
+        abort(409, description="Stop-only request cannot start an activity.")
     decision = _activity_transition.check(owner, _activity_states(),
                                           app_state.get('active_mode'), reserve=reserve)
     if decision is not None:
@@ -577,16 +614,22 @@ def start(mode):
     return acknowledged
 
 def stop(mode):
-    # A missing target or a failed stop must never permit a subsequent action.
-    services = SERVICES.get(mode, [])
-    if not services:
+    # Stop the complete known local service owner, not its start-only list.
+    # For example, an auxiliary unit must also stop before owner handover.
+    units = OWNER_UNITS.get(mode, ())
+    if not SERVICES.get(mode) or not units:
         abort(503, description="No stop target for the selected activity. Request blocked.")
     stopped = True
-    for service in reversed(services):
-        if not _systemctl("stop", service):
+    for unit in reversed(units):
+        if not _systemctl("stop", unit.removesuffix(".service"), confirm=False):
             stopped = False
     if not stopped:
         abort(503, description="Previous activity stop not confirmed. Request blocked.")
+    observed = read_unit_states(units)
+    if any(observed.get(unit) != "idle" for unit in units):
+        abort(503, description="Previous activity stop not confirmed. Request blocked.")
+    if has_request_context() and getattr(g, 'activity_transition_held', False):
+        _activity_transition.confirm_stop(mode, {mode: "idle"})
 
 def is_active(service):
     try:
@@ -3057,10 +3100,11 @@ def scoutchi_state():
 def scoutchi_toggle():
     """Start or stop the Wide sweep (Scoutchi's single harvesting mode)."""
     active = scoutchi_engine.is_active()
-    if active is None:
+    explicit_stop = request.args.get("intent") == "stop"
+    if active is None and not explicit_stop:
         log_event("scoutchi", "warn", "Scoutchi state unconfirmed")
         return redirect(url_for("scoutchi", err="state"))
-    if active or _activity_transition.is_pending("scoutchi") or request.args.get("intent") == "stop":
+    if active or _activity_transition.is_pending("scoutchi") or explicit_stop:
         if not scoutchi_engine.stop() or scoutchi_engine.is_active() is not False:
             log_event("scoutchi", "warn", "Scoutchi stop unconfirmed")
             return redirect(url_for("scoutchi", err="stop"))
@@ -3560,6 +3604,16 @@ def _activity_conflict(error):
     # existing behavior; no retry or state mutation from this page.
     if error.description == "Sly activity is not confirmed idle.":
         return render_template("sly_conflict.html"), 409, {"Cache-Control": "no-store"}
+    return error
+
+
+@app.errorhandler(503)
+def _activity_unavailable(error):
+    if error.description in (
+        "No stop target for the selected activity. Request blocked.",
+        "Previous activity stop not confirmed. Request blocked.",
+    ):
+        return render_template("stop_pending.html", message=error.description), 503, {"Cache-Control": "no-store"}
     return error
 
 

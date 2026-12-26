@@ -34,6 +34,7 @@
     .dl { background:#8b7fd4; color:#1a1230; }
     .vide { color:#8b949e; font-size:13px; text-align:center; margin-top:40px; line-height:1.7; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -41,7 +42,7 @@
     <div class="title">Bjorn files</div>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     {% if groups.available is defined and not groups.available %}
       <div class="vide" role="status">File listing unavailable or incomplete.</div>
     {% endif %}

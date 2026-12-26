@@ -113,14 +113,50 @@ def refusal(owner, states, selected=None):
 # This process-local lock covers mutation requests, not passive display reads.
 class TransitionLock:
     def __init__(self):
-        self._lock = threading.Lock()
+        self._condition = threading.Condition()
+        self._held = False
+        self._stop_queue = []
         self._pending = set()
 
     def acquire(self):
-        return self._lock.acquire(blocking=False)
+        """Ordinary mutations fail fast and never overtake a waiting Stop."""
+        with self._condition:
+            if self._held or self._stop_queue:
+                return False
+            self._held = True
+            return True
+
+    def acquire_stop(self, timeout=10.0):
+        """Wait in FIFO order for an existing mutation to finish. No I/O here.
+
+        A timeout is a refusal, not an acknowledgement or a deferred action.
+        The same exclusive lock still covers the actual stop handler.
+        """
+        ticket = object()
+        with self._condition:
+            self._stop_queue.append(ticket)
+            try:
+                if not self._condition.wait_for(
+                        lambda: not self._held and self._stop_queue[0] is ticket,
+                        timeout=timeout):
+                    return False
+                self._held = True
+                return True
+            finally:
+                self._stop_queue.remove(ticket)
+                self._condition.notify_all()
+
+    @property
+    def stop_waiting(self):
+        with self._condition:
+            return bool(self._stop_queue)
 
     def release(self):
-        self._lock.release()
+        with self._condition:
+            if not self._held:
+                raise RuntimeError('Activity transition lock not held')
+            self._held = False
+            self._condition.notify_all()
 
     @property
     def has_pending(self):
@@ -141,6 +177,8 @@ class TransitionLock:
             [owner for owner in self._pending if states.get(owner) == BUSY])
 
     def check(self, owner, states, selected=None, *, reserve=True):
+        if self.stop_waiting:
+            return 409, 'An explicit stop is waiting. New activity blocked.'
         self.observe(states)
         if any(peer != owner for peer in self._pending):
             return 503, 'Previous activity has not been observed or confirmed stopped. Request blocked.'

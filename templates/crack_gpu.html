@@ -70,6 +70,7 @@
     .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
     .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -77,7 +78,7 @@
     <div class="title">Export for GPU</div>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     <div class="target">Network: <b>{{ name }}</b> &middot; {{ bssid }}</div>
 
     <div id="wait" class="wait">Converting handshake…</div>

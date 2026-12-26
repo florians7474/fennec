@@ -27,6 +27,7 @@
     .note { color:#8b949e; font-size:12px; padding:6px 2px; }
     .trunc { color:#e3b341; font-size:11px; margin-top:10px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -35,7 +36,7 @@
     <a class="dl" href="/hugin/file?path={{ rel|urlencode }}&amp;dl=1">Download</a>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     {% if content is not none %}
       <pre>{{ content }}</pre>
       {% if truncated %}<div class="trunc">Preview truncated — download the file for the full content.</div>{% endif %}

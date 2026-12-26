@@ -27,7 +27,6 @@
   .list.filtered .row:not(.warn):not(.error) { display:none; }
   .list { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
   .journal-notice { flex:0 0 auto; padding:8px 12px; color:#f0c478; font-size:12px; background:#241a00; }
-  .list::-webkit-scrollbar { width:0; }
   .row { padding:9px 14px; border-bottom:1px solid #161b22; border-left:3px solid #30363d; }
   .row .head { display:flex; align-items:center; gap:6px; }
   .row .dot { width:7px; height:7px; border-radius:50%; flex:0 0 auto; }
@@ -42,6 +41,7 @@
   .empty { flex:1; display:flex; align-items:center; justify-content:center;
     color:#5a6673; font-size:13px; }
 </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="top">
@@ -57,7 +57,7 @@
   {% if unavailable|default(false) %}
   <div class="empty">Journal unavailable. Existing data has not been cleared.</div>
   {% elif rows %}
-  <div class="list">
+  <div class="list kiosk-scroll">
     {% for r in rows %}
     <div class="row {{ r.level }}">
       <div class="head">

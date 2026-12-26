@@ -81,6 +81,7 @@ class DisplayBase(unittest.TestCase):
             else:
                 self.unexpected.append((req.method,url));route.abort()
         ctx.route('**/*',intercept)
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
         page=ctx.new_page();page.set_default_timeout(5000);page.goto(BASE+'/');self.p=page
         return page
 
@@ -119,14 +120,18 @@ class ScoutchiDisplay(DisplayBase):
         self.assertIsNone(control.get_attribute('href'))
         self.assertEqual(control.get_attribute('tabindex'),'-1')
 
+    def stop_only(self):
+        control=self.p.locator('#startbtn')
+        self.assertEqual(control.get_attribute('href'),'/scoutchi/toggle?intent=stop')
+        self.assertEqual(control.get_attribute('aria-disabled'),'false')
     def unknown(self):
-        self.status('Unknown');self.disabled()
+        self.status('Unknown');self.stop_only()
         self.assertEqual(self.p.locator('#c-hs').inner_text(),'—')
         self.assertFalse(self.p.locator('#status').evaluate("e=>e.classList.contains('on')"))
 
     def test_initial_wait_is_closed(self):
         self.open(initial="mockMode='waiting';")
-        self.status('Checking…');self.disabled()
+        self.status('Checking…');self.stop_only()
 
     def test_network_failure_clears_previous_status(self):
         self.open();self.refresh(active=True);self.status('Active')
@@ -176,6 +181,13 @@ class ScoutchiDisplay(DisplayBase):
 
 class JournalDisplay(DisplayBase):
     def open(self,w=480,h=320):self.fixture(journal_html(),JOURNAL_MOCK,w,h)
+
+    def test_journal_scroll_rail_visible_and_scrolls(self):
+        self.open();area=self.p.locator('.list.kiosk-scroll')
+        self.assertEqual(area.evaluate("e=>getComputedStyle(e,'::-webkit-scrollbar').width"),'10px')
+        self.assertGreaterEqual(area.evaluate('e=>e.offsetWidth-e.clientWidth'),10)
+        area.evaluate("e=>{let row=e.querySelector('.row');for(let i=0;i<24;i++)e.append(row.cloneNode(true));e.scrollTop=e.scrollHeight}")
+        self.assertGreater(area.evaluate('e=>e.scrollTop'),0)
 
     def test_filter_and_accessible_state(self):
         self.open();self.assertEqual(self.p.locator('.row:visible').count(),2)

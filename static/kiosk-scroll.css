@@ -1,0 +1,12 @@
+/* Local kiosk vertical scroll areas; no change to the horizontal Home pager
+   or full-screen interactive map. Keep an accessible rail even on touch. */
+.kiosk-scroll {
+  min-height: 0;
+  overflow-y: scroll !important;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+}
+.kiosk-scroll::-webkit-scrollbar { width: 10px !important; height: 10px; }
+.kiosk-scroll::-webkit-scrollbar-track { background: #21262d; border-left: 1px solid #30363d; }
+.kiosk-scroll::-webkit-scrollbar-thumb { background: #727e8b; border: 2px solid #21262d; border-radius: 8px; }
+.kiosk-scroll::-webkit-scrollbar-thumb:hover { background: #a1aab5; }

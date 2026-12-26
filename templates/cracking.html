@@ -61,6 +61,7 @@
     .history { color:#e6edf3; text-decoration:none; padding:0 10px; font-size:13px; }
     .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -76,7 +77,7 @@
   {% endif %}
 
   {% if request is defined and request.args.get("err") == "wps_stop" %}<div class="aide notice" role="alert">Stop unconfirmed. Check the activity state.</div>{% endif %}
-  <div class="list">
+  <div class="list kiosk-scroll">
     {% for r in captures %}
     <div class="line {{ '' if r.bssid in seen else 'verrou' }}">
       <div class="info">

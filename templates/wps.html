@@ -49,6 +49,7 @@
     .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
     .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -57,7 +58,7 @@
     <a class="btn stop" href="/cracking/wps/stop">Stop</a>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     <div class="cible">Target: <b>{{ name }}</b> &middot; {{ bssid }}</div>
     <div class="status" id="status" role="status"><span id="sttxt">Waiting for status…</span></div>
     <details id="secret" hidden><summary>Show recorded key</summary><div class="key" id="key"></div></details>

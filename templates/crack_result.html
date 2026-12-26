@@ -72,6 +72,7 @@
     .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
     .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -79,7 +80,7 @@
     <div class="title">Cracking</div>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     <div class="target">Network tested: <b>{{ c.name }}</b> &middot; {{ c.bssid }}</div>
 
     <div id="status" class="notice" role="status">Waiting for status…</div>
@@ -136,7 +137,7 @@
       el('stopbtn').disabled=true; el('stopbtn').textContent='Stopping…';
       el('stopnotice').textContent='Waiting for stop confirmation…';
       try{
-        const data=await bounded('/cracking/stop',12000).promise;
+        const data=await bounded('/cracking/stop',26000).promise;
         if(!data || data.ok!==true)throw Error('Unconfirmed');
         el('stopnotice').textContent=data.owner_idle===true?'Stop acknowledged; verifying status.':
           'Local stop acknowledged; overall activity state not confirmed.';

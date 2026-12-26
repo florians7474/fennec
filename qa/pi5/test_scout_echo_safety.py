@@ -84,6 +84,19 @@ class StopAcknowledgement(unittest.TestCase):
         self.assertEqual(env["app_state"]["active_mode"], "scoutchi")
         log.assert_called_once_with("scoutchi","warn","Scoutchi state unconfirmed")
 
+    def test_explicit_stop_from_unknown_never_starts(self):
+        env,fake,log=self.fixture([None,False],True)
+        env['request'].args={'intent':'stop'}
+        self.assertEqual(env['scoutchi_toggle'](),('scoutchi',{}))
+        fake.stop.assert_called_once();fake.start.assert_not_called()
+        self.assertIsNone(env['app_state']['active_mode'])
+    def test_explicit_stop_from_unknown_requires_idle_evidence(self):
+        env,fake,log=self.fixture([None,None],True)
+        env['request'].args={'intent':'stop'}
+        self.assertEqual(env['scoutchi_toggle'](),('scoutchi',{'err':'stop'}))
+        fake.stop.assert_called_once();fake.start.assert_not_called()
+        self.assertEqual(env['app_state']['active_mode'],'scoutchi')
+
     def test_failed_stop_not_confirmed(self):
         env, fake, log = self.fixture([True], False)
         self.assertEqual(env["scoutchi_toggle"](), ("scoutchi", {"err":"stop"}))

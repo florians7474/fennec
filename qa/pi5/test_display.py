@@ -60,6 +60,7 @@ class Display(unittest.TestCase):
                 else:route.abort()
             else:self.unexpected.append(url);route.abort()
         self.ctx.route('**/*',local)
+        self.ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
         self.p=self.ctx.new_page()
         self.p.set_default_timeout(3900)
         self.p.on('pageerror',lambda e:self.errors.append(str(e)))

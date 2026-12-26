@@ -80,6 +80,7 @@
                    font-size:14px; font-weight:500; cursor:pointer; font-family:inherit; }
     .action .btn:disabled { opacity:.5; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -106,17 +107,18 @@
   <div class="warn">Activity not confirmed idle — request blocked.</div>
   {% endif %}
 
-  <div class="body" id="body"></div>
+  <div class="body kiosk-scroll" id="body"></div>
 
   <script>
     function esc(s){ var d=document.createElement('div'); d.textContent=s==null?'':s; return d.innerHTML; }
 
     function setMode(id, url, label, active, available){
       var el=document.getElementById(id);
+      var uncertain=typeof active!=='boolean';
       el.className='mode '+(id==='m-cap'?'cap':'rel')+(active===true?' on':'');
-      el.textContent=active===true?'Stop '+label:label;
-      if(active===true || (active===false && available)){
-        el.href=url+'?intent='+(active===true?'stop':'start');
+      el.textContent=uncertain||active===true?'Stop '+label:label;
+      if(uncertain || active===true || (active===false && available)){
+        el.href=url+'?intent='+(uncertain || active===true?'stop':'start');
         el.removeAttribute('aria-disabled');
       } else {
         el.removeAttribute('href'); el.setAttribute('aria-disabled','true');

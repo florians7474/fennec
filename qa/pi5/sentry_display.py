@@ -44,7 +44,7 @@ class SentryDisplay(unittest.TestCase):
           window.calls=[];window.polls=[];
           window.setInterval=(cb,ms)=>{polls.push(cb);return polls.length;};
           const realTimeout=window.setTimeout.bind(window),realClear=window.clearTimeout.bind(window);
-          window.setTimeout=(cb,ms,...args)=>{if(ms===16000){window.stopDeadline=cb;return 909090;}return realTimeout(cb,ms,...args);};
+          window.setTimeout=(cb,ms,...args)=>{if(ms===30000){window.stopDeadline=cb;return 909090;}return realTimeout(cb,ms,...args);};
           window.clearTimeout=(id)=>{if(id===909090){window.stopDeadline=null;return;}realClear(id);};
           const f=window.fixture;
           const response=(d,s=200)=>Promise.resolve(new Response(JSON.stringify(d),{status:s,headers:{'Content-Type':'application/json'}}));
@@ -100,6 +100,7 @@ class SentryDisplay(unittest.TestCase):
                 else:route.abort()
             else:unexpected.append((r.method,r.url));route.abort()
         ctx.route("**/*",intercept)
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
         p=ctx.new_page();p.set_default_timeout(5000);p.goto(BASE+"/");p.wait_for_timeout(120)
         self.addCleanup(lambda:self.assertFalse(unexpected,"unexpected actual network request"))
         self.p=p

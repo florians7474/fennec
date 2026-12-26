@@ -8,7 +8,7 @@ MOCK = """(() => {
  window.mockState=()=>({active:true,finished:false,stage_num:1,stage_total:1,stage:'Demo status',tested:1,total:2,speed:0,candidate:'Private fixture',log:[]});
  let next=100000;const realSet=setTimeout.bind(window),realClear=clearTimeout.bind(window);
  window.setInterval=()=>0;
- window.setTimeout=(fn,ms,...a)=>{if(![5000,8000,12000,35000].includes(ms))return realSet(fn,ms,...a);const id=++next;mockDeadlines.set(id,fn);return id;};
+ window.setTimeout=(fn,ms,...a)=>{if(![5000,8000,12000,26000,35000].includes(ms))return realSet(fn,ms,...a);const id=++next;mockDeadlines.set(id,fn);return id;};
  window.clearTimeout=id=>{if(id>100000)mockDeadlines.delete(id);else realClear(id);};
  window.expireMock=()=>{for(const fn of [...mockDeadlines.values()])fn();};
  window.fetch=async (url,options={})=>{
@@ -63,6 +63,21 @@ class SlyDisplay(DisplayBase):
             for link in self.p.locator("nav a").all():
                 self.assertGreaterEqual(link.bounding_box()["height"],44)
             self.assertEqual(self.p.locator("form").count(),0)
+
+    def test_shared_scroll_rail_on_related_pages_and_recovery(self):
+        for name in ('cracking.html','crack_gpu.html','wps.html','sly_history.html','sly_conflict.html','stop_pending.html'):
+            with self.subTest(page=name):
+                self.open(name=name,w=480,h=320)
+                area=self.p.locator('.kiosk-scroll')
+                self.assertEqual(area.count(),1)
+                self.p.wait_for_function("getComputedStyle(document.querySelector('.kiosk-scroll'),'::-webkit-scrollbar').width==='10px'")
+                self.assertEqual(area.evaluate("e=>getComputedStyle(e).overflowY"),'scroll')
+                self.assertGreaterEqual(area.evaluate("e=>e.offsetWidth-e.clientWidth"),10)
+                area.evaluate("e=>{let probe=document.createElement('div');probe.style.cssText='height:700px;min-height:700px;flex-shrink:0';e.append(probe);e.scrollTop=e.scrollHeight}")
+                self.assertGreater(area.evaluate('e=>e.scrollTop'),0)
+                if name=='stop_pending.html':
+                    self.assertEqual(self.p.locator('form').count(),0)
+                    self.assertEqual(self.p.locator('nav a').count(),2)
 
     def test_result_scrollbar_visible_and_stop_reachable(self):
         for w,h in ((480,320),(320,480),(640,480)):

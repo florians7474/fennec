@@ -28,6 +28,7 @@
     border-radius:10px; padding:12px; font-size:15px; font-weight:700; }
   .btn:active { filter:brightness(1.15); }
 </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="wrap">
@@ -41,7 +42,7 @@
       </div>
     </div>
 
-    <div class="cards">
+    <div class="cards kiosk-scroll">
       {% if conn.type and ip %}
       <div class="card">
         <div class="lbl">Web interface</div>

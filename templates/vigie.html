@@ -95,6 +95,7 @@
     html[data-portrait] .bandeau .pulse { animation:none; opacity:1;
       color:#19e38c; text-shadow:0 0 7px rgba(25,227,140,.9); }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -113,7 +114,7 @@
   <div class="notice" id="notice" role="status"></div>
   <div class="bilan" id="bilan">Scanning the network…</div>
 
-  <div class="list" id="list">
+  <div class="list kiosk-scroll" id="list">
     <div class="scanning">
       <div class="radar"><span class="pt" style="top:30%;left:60%"></span><span class="pt" style="top:62%;left:40%"></span></div>
       <div class="txt">Scanning the network…</div>
@@ -273,7 +274,7 @@
         .then(function(r){ return r.json().then(function(j){ return {ok:r.ok,j:j}; }); });
       if(stopping){
         transition=Promise.race([transition,new Promise(function(_,reject){
-          timer=setTimeout(function(){controller.abort();reject(Error('Stop deadline'));},16000);
+          timer=setTimeout(function(){controller.abort();reject(Error('Stop deadline'));},30000);
         })]);
       }
       transition.then(function(result){

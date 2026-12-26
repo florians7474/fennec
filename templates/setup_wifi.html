@@ -53,6 +53,7 @@
   html[data-portrait] .krow { flex-wrap:wrap; }
   html[data-portrait] .key { flex:1 0 40px; min-width:40px; }
 </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="wrap">
@@ -69,7 +70,7 @@
     {% if conn.type %}<div class="ok">Already connected to {{ conn.name }}.</div>{% elif not (conn.available|default(true)) %}<div class="err">Connection state unavailable.</div>{% endif %}
     {% if not (scan_available|default(true)) %}<div class="err">Wi-Fi scan unavailable. Tap Rescan to retry.</div>{% elif scan_deferred|default(false) %}<div class="sub">Showing cached networks. Rescan when no activity is running.</div>{% endif %}
 
-    <div class="list">
+    <div class="list kiosk-scroll">
       {% for n in networks %}
       <button class="net" data-ssid="{{ n.ssid }}" data-bssid="{{ n.bssid }}" data-secure="{{ 'true' if n.secure else 'false' }}" onclick="pick(this.dataset.ssid,this.dataset.bssid,this.dataset.secure==='true')">
         <span class="name">{{ n.ssid }}</span>

@@ -27,6 +27,7 @@
                 font-family:ui-monospace,Consolas,monospace; color:#8b7fd4; }
     .warn { margin-top:10px; font-size:11px; color:#e3b341; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -35,7 +36,7 @@
     <a class="dl" href="/hugin/plan?module={{ module|urlencode }}&amp;ip={{ ip|urlencode }}&amp;cve={{ cve|urlencode }}&amp;dl=1">Download .rc</a>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     <div class="meta">{{ module }} → {{ ip }}{% if cve %} · {{ cve }}{% endif %}</div>
     <pre>{{ rc }}</pre>
     <div class="run">Run it on your Metasploit machine:<br><code>msfconsole -r {{ module.replace('/', '_') }}.rc</code><br>or paste the lines into <code>msfconsole</code>.</div>

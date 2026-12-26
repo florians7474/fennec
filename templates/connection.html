@@ -53,6 +53,7 @@
     html[data-portrait] .line { flex-wrap:wrap; }
     html[data-portrait] .info { flex:1 1 130px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -85,7 +86,7 @@
     </div>
   {% endif %}
 
-  <div class="list">
+  <div class="list kiosk-scroll">
     {% if networks %}
       {% for r in networks %}
       <div class="line {{ 'current' if r.connected }}">

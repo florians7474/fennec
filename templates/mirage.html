@@ -63,6 +63,7 @@
     .notice { margin-bottom:10px; font-size:12px; color:#e3b341; overflow-wrap:anywhere; }
     .cli .cip { max-width:65%; overflow-wrap:anywhere; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -80,7 +81,7 @@
     {% endif %}
   </div>
 
-  <div class="vue">
+  <div class="vue kiosk-scroll">
     {% if err == "stop_unconfirmed" or err == "deauth_stop_unconfirmed" %}
       <div class="notice" role="alert">Stop unconfirmed. Verify the activity state.</div>
     {% elif err == "metadata_unknown" %}

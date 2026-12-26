@@ -126,6 +126,7 @@ class MirageDisplay(DisplayBase):
             else:
                 self.unexpected.append(url);route.abort()
         ctx.route('**/*',route_asset)
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
         page=ctx.new_page();page.goto(base+'/mirage/portal/content/index.html')
         page.wait_for_function("getComputedStyle(document.querySelector('p')).color==='rgb(1, 2, 3)'")
         self.assertIn(base+'/mirage/portal/content/sample.css',requested)

@@ -137,10 +137,11 @@ class ScoutchiSupplement(DisplayBase):
         self.assertEqual(self.p.locator('#c-hs').inner_text(),'—')
         self.assertEqual(self.p.locator('#startbtn').inner_text(),'Stop')
 
-    def test_unknown_activity_state_disables_control(self):
+    def test_unknown_activity_state_allows_only_explicit_stop(self):
         self.open("const original=mockState;mockState=a=>({...original(a),active:null});")
         self.p.wait_for_function("document.getElementById('status').textContent==='Unknown'")
-        self.assertEqual(self.p.locator('#startbtn').get_attribute('aria-disabled'),'true')
+        self.assertEqual(self.p.locator('#startbtn').get_attribute('aria-disabled'),'false')
+        self.assertEqual(self.p.locator('#startbtn').get_attribute('href'),'/scoutchi/toggle?intent=stop')
         self.assertEqual(self.p.locator('#c-ap').inner_text(),'—')
 
     def test_stop_error_message_is_visible(self):

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stop not confirmed — Fennec</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;width:100%;overflow:hidden;background:#0d1117;color:#e6edf3;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:4px 12px;background:#161b22;border-bottom:1px solid #30363d}
+header a{width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:#e6edf3;font-size:22px}
+main{flex:1;min-height:0;width:100%;max-width:480px;padding:14px 16px;margin:0 auto}
+h1{font-size:19px;color:#f0b768;margin:0 0 10px}p{line-height:1.45;color:#c9d1d9}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}nav a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;text-decoration:none;color:#e6edf3;background:#21262d;border:1px solid #484f58;border-radius:8px}
+a:focus-visible{outline:2px solid #01f994}
+</style><link rel="stylesheet" href="/static/kiosk-scroll.css"></head>
+<body><header><a href="/" aria-label="Home">&larr;</a><strong>Fennec</strong></header>
+<main class="kiosk-scroll"><h1>Stop not confirmed</h1><p role="status">{{ message }}</p>
+<p>Return to the application to check its status, or review the Journal. Do not start another activity until the previous stop is confirmed.</p>
+<nav aria-label="Recovery navigation"><a href="/">Home</a><a href="/journal">Journal</a></nav></main></body></html>

@@ -62,7 +62,7 @@ class PowerDisplay(unittest.TestCase):
             elif path.startswith('/static/') and r.request.method=='GET':
                 f=ROOT/'static'/path.split('/')[-1];r.fulfill(path=f) if f.is_file() else r.fulfill(status=200,body='')
             else:unexpected.append(path);r.abort()
-        ctx.route('**/*',route);p=ctx.new_page();p.set_default_timeout(2500);p.goto(BASE+path);p.wait_for_timeout(60);self.addCleanup(lambda:self.assertEqual(unexpected,[]));return p,nav,ctx
+        ctx.route('**/*',route);ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));p=ctx.new_page();p.set_default_timeout(2500);p.goto(BASE+path);p.wait_for_timeout(60);self.addCleanup(lambda:self.assertEqual(unexpected,[]));return p,nav,ctx
     def posts(self,p):return p.evaluate('calls.filter(x=>x[1]==="POST")')
     def test_power_needs_second_explicit_confirmation(self):
         p,n,c=self.open();p.locator('.power').click();p.locator('.pwr-reboot:visible').click();self.assertEqual(self.posts(p),[]);self.assertTrue(p.locator('#pwr-confirm').is_visible());p.locator('.pwr-cancel').click();self.assertEqual(self.posts(p),[])

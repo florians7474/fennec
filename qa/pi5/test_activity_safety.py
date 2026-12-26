@@ -2,6 +2,8 @@
 import ast
 import importlib.util
 import subprocess
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -114,6 +116,54 @@ class SerializedTransitions(unittest.TestCase):
         self.assertTrue(lock.acquire())
         lock.release()
 
+    def test_stop_waits_then_has_priority_without_concurrent_mutation(self):
+        lock=safety.TransitionLock();self.assertTrue(lock.acquire())
+        got=threading.Event();done=threading.Event();result=[]
+        def stop():
+            acquired=lock.acquire_stop(timeout=3);result.append(acquired);got.set()
+            if acquired:
+                done.wait(3);lock.release()
+        worker=threading.Thread(target=stop);worker.start()
+        try:
+            end=time.monotonic()+2
+            while not lock.stop_waiting and time.monotonic()<end:time.sleep(.001)
+            self.assertTrue(lock.stop_waiting)
+            self.assertFalse(got.is_set())
+            self.assertFalse(lock.acquire())
+            self.assertEqual(lock.check('scoutchi',idle())[0],409)
+            lock.release()
+            self.assertTrue(got.wait(2));self.assertEqual(result,[True])
+            self.assertFalse(lock.acquire())
+        finally:
+            done.set();worker.join(4)
+        self.assertFalse(worker.is_alive());self.assertTrue(lock.acquire());lock.release()
+
+    def test_stop_wait_timeout_does_not_run_later(self):
+        lock=safety.TransitionLock();self.assertTrue(lock.acquire())
+        self.assertFalse(lock.acquire_stop(timeout=0))
+        self.assertFalse(lock.stop_waiting)
+        lock.release();self.assertTrue(lock.acquire());lock.release()
+
+    def test_stop_waiters_are_fifo(self):
+        lock=safety.TransitionLock();self.assertTrue(lock.acquire());order=[]
+        def stop(index):
+            if lock.acquire_stop(timeout=3):
+                order.append(index);lock.release()
+        workers=[]
+        try:
+            for i in (1,2):
+                t=threading.Thread(target=stop,args=(i,));t.start();workers.append(t)
+                end=time.monotonic()+2
+                while time.monotonic()<end:
+                    with lock._condition:
+                        if len(lock._stop_queue)==i:break
+                    time.sleep(.001)
+                with lock._condition:self.assertEqual(len(lock._stop_queue),i)
+        finally:
+            lock.release()
+            for t in workers:t.join(4)
+        self.assertEqual(order,[1,2]);self.assertFalse(lock.stop_waiting)
+
     def test_pending_idle_is_not_confirmation(self):
         lock = safety.TransitionLock()
         self.assertIsNone(lock.check('scoutchi', idle()))
@@ -163,6 +213,21 @@ class SourceWiring(unittest.TestCase):
         self.assertIn('_activity_transition.acquire', calls(defs['_protect_activity_transition']))
         self.assertIn('_activity_transition.release', calls(defs['_release_activity_transition']))
 
+    def test_vertical_scroll_contract_and_fullscreen_exceptions(self):
+        pages=('connection','crack_gpu','crack_result','cracking','hugin','hugin_activity','hugin_file',
+               'hugin_files','hugin_machine','hugin_msf','hugin_plan','journal','mirage','mirage_portal',
+               'mole','scan','scoutchi','scoutchi_history','settings_access','settings_password',
+               'setup_done','setup_wifi','sly_conflict','sly_history','vigie','vigie_detail',
+               'whitelist_page','wps','stop_pending')
+        for name in pages:
+            with self.subTest(page=name):
+                text=(ROOT/'templates'/f'{name}.html').read_text()
+                self.assertIn('href="/static/kiosk-scroll.css"',text)
+                self.assertIn('kiosk-scroll"',text)
+        for name in ('home','map'):
+            self.assertNotIn('kiosk-scroll.css',(ROOT/'templates'/f'{name}.html').read_text())
+        self.assertNotIn('::-webkit-scrollbar { width:0;', (ROOT/'templates'/'journal.html').read_text())
+
     def test_local_action_handlers_have_defensive_checks(self):
         # Static check only. No handler or its operational actions are executed.
         for name in ('crack_test', 'vigie_monitor_start', 'vigie_monitor_force', 'vigie_ports', 'vigie_data',
@@ -183,14 +248,14 @@ class HookIsolation(unittest.TestCase):
             super().__init__(code)
             self.code = code
 
-    def fixture(self, endpoint, states):
+    def fixture(self, endpoint, states, args=None, view_args=None):
         gate = safety.TransitionLock()
-        req = SimpleNamespace(endpoint=endpoint)
+        req = SimpleNamespace(endpoint=endpoint,args=args or {},view_args=view_args or {})
         context = SimpleNamespace()
         checked = Mock(return_value=states)
         def abort(code, **kwargs):
             raise self.Blocked(code, **kwargs)
-        names = ('_protect_activity_transition', '_release_activity_transition', '_require_activity_idle')
+        names = ('_explicit_stop_request', '_protect_activity_transition', '_release_activity_transition', '_require_activity_idle')
         nodes = []
         for name in names:
             node = ast.parse(ast.unparse(defs[name])).body[0]
@@ -201,6 +266,10 @@ class HookIsolation(unittest.TestCase):
                    _activity_transition=gate, app_state={'active_mode': None},
                    _ACTIVITY_TRANSITIONS=SourceWiring.literal_frozenset('_ACTIVITY_TRANSITIONS'),
                    _UNVERIFIED_REMOTE_ACTIONS=SourceWiring.literal_frozenset('_UNVERIFIED_REMOTE_ACTIONS'),
+                   _STOP_ONLY_ENDPOINTS=SourceWiring.literal_frozenset('_STOP_ONLY_ENDPOINTS'),
+                   _STOP_INTENT_ENDPOINTS=SourceWiring.literal_frozenset('_STOP_INTENT_ENDPOINTS'),
+                   _is_local=lambda:True,_check_allowed_token=Mock(),jsonify=lambda x:x,
+                   render_template=Mock(return_value='stop fixture'),
                    __builtins__={'getattr': getattr})
         exec(compile(ast.Module(nodes, []), '<inert-request-hooks>', 'exec'), env)
         return env, gate, checked
@@ -266,6 +335,40 @@ class HookIsolation(unittest.TestCase):
             self.assertFalse(gate.acquire())
         finally:
             env['_release_activity_transition'](None)
+
+    def test_stop_only_request_cannot_enter_any_start_path(self):
+        env,gate,checked=self.fixture('scoutchi_toggle',idle(),args={'intent':'stop'})
+        env['_protect_activity_transition']()
+        try:
+            self.assertTrue(env['g'].activity_stop_only)
+            with self.assertRaises(self.Blocked):env['_require_activity_idle']('scoutchi')
+            checked.assert_not_called()
+        finally:env['_release_activity_transition'](None)
+
+    def test_mixed_or_unrelated_intent_does_not_get_stop_priority(self):
+        for endpoint,args,view_args in [('mole_toggle',{'intent':'start'},{}),
+              ('crack_test',{'intent':'stop'},{}),('toggle',{'intent':'stop'},{'name':'mirage'})]:
+            env,gate,_=self.fixture(endpoint,idle(),args,view_args)
+            self.assertFalse(env['_explicit_stop_request']())
+        env,_,_=self.fixture('toggle',idle(),{'intent':'stop'},{'name':'bjorn'})
+        self.assertTrue(env['_explicit_stop_request']())
+
+    def test_expired_stop_queue_returns_truthful_nonexecution(self):
+        for endpoint in ('crack_stop','vigie_monitor_stop','wps_stop'):
+            env,gate,checked=self.fixture(endpoint,idle());gate.acquire_stop=Mock(return_value=False)
+            response=env['_protect_activity_transition']()
+            self.assertEqual(response[1],503)
+            self.assertFalse(getattr(env['g'],'activity_transition_held',False))
+            checked.assert_not_called()
+            if endpoint in ('crack_stop','vigie_monitor_stop'):
+                self.assertIs(response[0]['ok'],False)
+            else:env['render_template'].assert_called_once()
+
+    def test_invalid_recovery_token_does_not_enter_stop_queue(self):
+        env,gate,_=self.fixture('connection_recover',idle());gate.acquire_stop=Mock()
+        env['_check_allowed_token'].side_effect=self.Blocked(403)
+        with self.assertRaises(self.Blocked):env['_protect_activity_transition']()
+        gate.acquire_stop.assert_not_called()
 
     def test_launch_guard_without_transition_lock_fails_closed(self):
         env, gate, checked = self.fixture('scoutchi_toggle', idle())

@@ -61,6 +61,7 @@
     html[data-portrait] .line .chev { display:none; }
     html[data-portrait] .line .tags { flex:1 1 100%; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -89,7 +90,7 @@
     {% endif %}
   </div>
 
-  <div class="list">
+  <div class="list kiosk-scroll">
     {% if machines.available is defined and not machines.available %}
       <div class="vide" role="status">Bjorn device data unavailable.</div>
     {% elif machines %}

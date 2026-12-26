@@ -76,6 +76,7 @@
     .map .lines { flex-wrap:wrap; }
     html[data-portrait] .topbar .title { visibility:visible!important; font-size:14px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -90,7 +91,7 @@
   </div>
 
   {% if message %}<div class="message" role="status">{{ message }}</div>{% endif %}
-  <div class="list">
+  <div class="list kiosk-scroll">
     {% if not networks %}<div class="message">No networks in this list.</div>{% endif %}
     {% for r in networks %}
     <div class="line">

@@ -66,6 +66,7 @@
     .map .valider { border:none; background:#2ea043; color:#fff; border-radius:8px;
                       padding:9px 14px; font-size:13px; font-weight:600; cursor:pointer; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -75,7 +76,7 @@
     <span class="type" id="type">…</span>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     <div class="fiche">
       <div class="field"><span class="k">IP</span><span class="v">{{ d.ip }}</span></div>
       {% if d.mac %}<div class="field"><span class="k">MAC</span><span class="v">{{ d.mac }}</span></div>{% endif %}

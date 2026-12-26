@@ -37,17 +37,21 @@ class MoleDisplay(unittest.TestCase):
             if r.request.url==BASE:r.fulfill(status=200,content_type='text/html',body=self.html)
             elif r.request.url.startswith(BASE+'static/'):r.fulfill(status=200,body='')
             else:unexpected.append(r.request.url);r.abort()
-        ctx.route('**/*',route);p=ctx.new_page();p.goto(BASE);p.wait_for_timeout(100)
+        ctx.route('**/*',route);ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));p=ctx.new_page();p.goto(BASE);p.wait_for_timeout(100)
         self.addCleanup(lambda:self.assertEqual(unexpected,[]));return p
     def status(self,p):return p.locator('#status').inner_text()
     def test_http_failure_not_idle(self):
-        p=self.open('error-first');self.assertEqual(self.status(p),'Unknown');self.assertIsNone(p.locator('#m-cap').get_attribute('href'))
+        p=self.open('error-first');self.assertEqual(self.status(p),'Unknown');self.assertEqual(p.locator('#m-cap').get_attribute('href'),'/mole/toggle?intent=stop')
     def test_stale_data_marked(self):
-        p=self.open('error-later');self.assertEqual(self.status(p),'Capture busy');self.assertEqual(p.locator('#m-cap').get_attribute('href'),'/mole/toggle?intent=stop');p.evaluate('polls[0]()');p.wait_for_timeout(100);self.assertEqual(self.status(p),'Unknown');self.assertIn('not current',p.locator('#helper').inner_text());self.assertIsNone(p.locator('#m-cap').get_attribute('href'))
+        p=self.open('error-later');self.assertEqual(self.status(p),'Capture busy');self.assertEqual(p.locator('#m-cap').get_attribute('href'),'/mole/toggle?intent=stop');p.evaluate('polls[0]()');p.wait_for_timeout(100);self.assertEqual(self.status(p),'Unknown');self.assertIn('not current',p.locator('#helper').inner_text());self.assertEqual(p.locator('#m-cap').get_attribute('href'),'/mole/toggle?intent=stop')
     def test_worker_visible_and_no_new_mode(self):
         p=self.open('worker');self.assertEqual(self.status(p),'Task active');self.assertIsNone(p.locator('#m-rel').get_attribute('href'))
     def test_unknown_worker_not_idle(self):
         p=self.open('unknown');self.assertEqual(self.status(p),'Unknown')
+    def test_unavailable_state_exposes_only_explicit_stops(self):
+        p=self.open('malformed');self.assertEqual(self.status(p),'Unknown')
+        self.assertEqual(p.locator('#m-cap').get_attribute('href'),'/mole/toggle?intent=stop')
+        self.assertEqual(p.locator('#m-rel').get_attribute('href'),'/mole/relay?intent=stop')
     def test_conflict_visible_stop_only(self):
         p=self.open('conflict');self.assertEqual(self.status(p),'Conflict');self.assertTrue(p.locator('#m-cap').get_attribute('href').endswith('intent=stop'));self.assertTrue(p.locator('#m-rel').get_attribute('href').endswith('intent=stop'))
     def test_malformed_report_unavailable(self):
@@ -61,6 +65,6 @@ class MoleDisplay(unittest.TestCase):
     def test_report_unavailable_not_empty_success(self):
         p=self.open('unavailable-report');self.assertIn('Host report unavailable',p.locator('#body').inner_text())
     def test_late_reply_cannot_restore_old_controls(self):
-        p=self.open('late');p.evaluate('polls[0]()');p.evaluate('finish()');p.wait_for_timeout(100);self.assertEqual(self.status(p),'Unknown');self.assertIsNone(p.locator('#m-cap').get_attribute('href'))
+        p=self.open('late');p.evaluate('polls[0]()');p.evaluate('finish()');p.wait_for_timeout(100);self.assertEqual(self.status(p),'Unknown');self.assertEqual(p.locator('#m-cap').get_attribute('href'),'/mole/toggle?intent=stop')
 
 if __name__=='__main__':unittest.main()

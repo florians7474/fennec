@@ -91,6 +91,7 @@
                 font-family:ui-monospace,Consolas,monospace; font-size:11px; color:#adbac7;
                 white-space:pre-wrap; word-break:break-all; max-height:120px; overflow:auto; display:none; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -99,7 +100,7 @@
     <div class="title">{{ m.hostname or m.ip or m.mac }}</div>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     <div class="sous">{{ m.ip }}{% if m.mac %} · {{ m.mac }}{% endif %} · {{ m.alive_label }}</div>
 
     <div id="sess-sect" style="display:none">

@@ -76,6 +76,7 @@
     .historylink { display:inline-flex; min-height:44px; align-items:center; color:#e6edf3; text-decoration:none; padding:8px 12px; border:1px solid #30363d; border-radius:8px; font-size:12px; }
     .empty { color:#8b949e; font-size:13px; text-align:center; margin-top:26px; line-height:1.7; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -86,10 +87,10 @@
     <span class="pill unknown" id="status" role="status">Checking…</span>
   </div>
 
-  <div class="barbody">
+  <div class="barbody kiosk-scroll">
     <div class="controls">
       <div class="lead" id="lead">Waiting for a confirmed status.</div>
-      <a class="startbtn off" id="startbtn" role="link" aria-disabled="true" tabindex="-1">Unavailable</a>
+      <a class="startbtn stop" id="startbtn" role="link" aria-disabled="false" href="/scoutchi/toggle?intent=stop">Confirm stop</a>
     </div>
 
     <div class="notice" id="actionNotice" role="status" hidden></div>
@@ -179,10 +180,10 @@
     function showUnavailable(message){
       var st=document.getElementById('status');
       st.className='pill unknown'; st.textContent='Unknown';
-      controlState(false,false);
+      controlState(true,true,true);
       document.getElementById('lead').textContent=message;
       document.getElementById('sstatus').textContent='Status unavailable.';
-      document.getElementById('ssub').textContent='Controls disabled until status is confirmed.';
+      document.getElementById('ssub').textContent='Start unavailable. Explicit Stop remains available.';
       updateFace(false);
       recordedStart=NaN;
       showSessionAge(false);

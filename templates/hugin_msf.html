@@ -47,6 +47,7 @@
                 padding:6px 10px; font-size:12px; cursor:pointer; font-family:ui-monospace,monospace; }
     .scanmsg { font-size:11px; color:#8b949e; margin-top:6px; }
   </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <div class="topbar">
@@ -55,7 +56,7 @@
     <div class="state"><span class="dot" id="dot"></span><span id="statetxt">…</span></div>
   </div>
 
-  <div class="body">
+  <div class="body kiosk-scroll">
     {% if err %}<div class="err">{{ err }}</div>{% endif %}
     <div class="ok" id="okbox" style="display:none"></div>
 

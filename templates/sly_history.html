@@ -15,9 +15,10 @@ main{flex:1;min-height:0;overflow-y:auto;padding:8px 12px;max-width:960px;width:
 .head{font-weight:600;color:#e6edf3;margin-bottom:6px}
 dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;font-size:12px}
 dt{color:#8b949e}dd{color:#e6edf3;overflow-wrap:anywhere}
-</style></head>
+</style><link rel="stylesheet" href="/static/kiosk-scroll.css">
+</head>
 <body><header><a href="/mode/cracking" aria-label="Back to Sly">&larr;</a><strong>Session history</strong></header>
-<main>
+<main class="kiosk-scroll">
 <p class="note">Summary of existing journal records. Dates and durations are recorded events, not verified process uptime. No separate history is stored.</p>
 {% if not available %}<p role="status">Journal unavailable.</p>
 {% elif not sessions %}<p role="status">No matching session records in the journal.</p>
