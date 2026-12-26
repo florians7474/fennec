@@ -3180,7 +3180,10 @@ def mole_state():
 @app.route("/mole/crack")
 def mole_crack():
     state = mole_engine.activity_observation()
-    if (state.get("capture") != "idle" or state.get("relay") != "idle" or
+    # The offline John pass runs on hashes already on disk; it needs no live
+    # service. Block it only if a service is actually running (CPU/NIC in use)
+    # or a crack is already in flight — not when a unit is failed or stopped.
+    if (state.get("capture") == "busy" or state.get("relay") == "busy" or
             state.get("worker", {}).get("running") is not False):
         return jsonify({"started": False}), 409
     _require_activity_idle("mole")
