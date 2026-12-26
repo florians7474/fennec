@@ -1,0 +1,142 @@
+#!/usr/bin/python3
+"""Stop only an existing, verified Fennec monitor process group.
+
+The caller supplies the original tracked session ID. Never start a monitor,
+operate on network data, or signal a different session. Require the genuine
+root monitor shell as an anchor. Use pidfds, not numeric PID signals, to
+prevent a process-ID reuse race.
+"""
+import os
+import select
+import signal
+import sys
+import time
+from pathlib import Path
+
+SERVICE_CGROUP = "0::/system.slice/fennec.service"
+MONITOR_PATH = b"/usr/local/bin/fennec-monitor"
+
+
+def read_member(pid):
+    proc = Path("/proc") / str(pid)
+    try:
+        # The comm field can contain spaces or parentheses.
+        fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        return dict(pid=pid, state=fields[0], pgid=int(fields[2]), sid=int(fields[3]),
+                    start=int(fields[19]), cgroup=(proc / "cgroup").read_text().strip())
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def group_members(pgid):
+    members = []
+    for path in Path("/proc").iterdir():
+        if not path.name.isdecimal():
+            continue
+        member = read_member(int(path.name))
+        if member is not None and member["pgid"] == pgid:
+            members.append(member)
+    return members
+
+
+def monitor_anchor(member):
+    proc = Path("/proc") / str(member["pid"])
+    try:
+        status = (proc / "status").read_text().splitlines()
+        uid = next(line for line in status if line.startswith("Uid:")).split()
+        argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        exe = os.readlink(proc / "exe")
+        return (uid[2] == "0" and exe in ("/usr/bin/bash", "/bin/bash")
+                and len(argv) == 2 and argv[1] == MONITOR_PATH)
+    except (FileNotFoundError, ProcessLookupError, StopIteration, IndexError):
+        return False
+
+
+def live_members(members):
+    return [member for member in members if member["state"] not in ("Z", "X")]
+
+
+def same_member(before, after):
+    return (after is not None and
+            all(before[key] == after[key] for key in ("pid", "pgid", "sid", "start", "cgroup")))
+
+
+def exited(fd):
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    return bool(poll.poll(0))
+
+
+def request_exit(handle, sig):
+    try:
+        signal.pidfd_send_signal(handle, sig)
+    except ProcessLookupError:
+        pass
+
+
+def wait_handles(handles, timeout):
+    deadline = time.monotonic() + timeout
+    while any(not exited(fd) for fd in handles.values()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def stop_group(pgid, cgroup):
+    members = live_members(group_members(pgid))
+    if not members:
+        return True
+    if any(m["sid"] != pgid or m["cgroup"] != cgroup for m in members):
+        return False
+    anchors = [m for m in members if monitor_anchor(m)]
+    if not anchors:
+        return False
+
+    handles = {}
+    try:
+        # Establish all identities before signaling any member.
+        for member in members:
+            pid = member["pid"]
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            handles[pid] = fd
+            if not same_member(member, read_member(pid)):
+                return False
+        # The root monitor shell must still be a verified member immediately
+        # before cancellation. Refuse an orphan without such an anchor.
+        anchor_pids = {m["pid"] for m in anchors}
+        if not any(pid in handles and not exited(handles[pid])
+                   and same_member(m, read_member(pid)) and monitor_anchor(m)
+                   for m in anchors for pid in (m["pid"],)):
+            return False
+        for fd in handles.values():
+            request_exit(fd, signal.SIGTERM)
+        wait_handles(handles, 5.0)
+        # Allow the monitor shell to run its existing cleanup trap. Only
+        # already verified non-shell members may require forced termination.
+        for pid, fd in handles.items():
+            if pid not in anchor_pids and not exited(fd):
+                request_exit(fd, signal.SIGKILL)
+        wait_handles(handles, 3.0)
+        return not live_members(group_members(pgid))
+    finally:
+        for fd in handles.values():
+            os.close(fd)
+
+
+def main(argv):
+    if (len(argv) != 1 or not argv[0].isascii() or not argv[0].isdecimal()
+            or len(argv[0]) > 10 or os.geteuid() != 0):
+        return 2
+    pgid = int(argv[0])
+    cgroup = Path("/proc/self/cgroup").read_text().strip()
+    if (cgroup != SERVICE_CGROUP or pgid <= 1 or pgid in (os.getpgrp(), os.getsid(0))):
+        return 2
+    try:
+        return 0 if stop_group(pgid, cgroup) else 1
+    except (AttributeError, OSError, ValueError, IndexError):
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

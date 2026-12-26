@@ -1,0 +1,2 @@
+# Stop-only helper verifies the service cgroup and the actual monitor session.
+__USER__ ALL=(root) NOPASSWD: /usr/local/bin/fennec-monitor-stop

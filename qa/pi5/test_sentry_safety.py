@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import runpy
 import sys
 import subprocess
 import signal
@@ -30,13 +31,13 @@ class WorkerState(unittest.TestCase):
         env = isolate("vigie_monitor.py", {"_read", "start", "stop", "activity_observation",
                       "_stop_exit_observed", "force_dns", "snapshot"}, dict(
             subprocess=SimpleNamespace(Popen=Mock(return_value=proc), PIPE=None, STDOUT=None,
-                                       run=Mock(return_value=SimpleNamespace(returncode=1))),
+                                       run=Mock(return_value=SimpleNamespace(returncode=1)), SubprocessError=subprocess.SubprocessError),
             os=SimpleNamespace(getpgid=Mock(return_value=42), killpg=Mock()),
             signal=SimpleNamespace(SIGTERM=15,SIGKILL=9),
             threading=SimpleNamespace(Thread=Mock(return_value=SimpleNamespace(start=Mock()))),
             _proc=proc if active else None,_thread=None,_launch_failed=False,_force_dns=False,_vpn={},
             monitor_state={"active":active,"depuis":None,"hosts":{},"raw":deque()},
-            _lock=threading.Lock(),time=clock,_process=Mock()))
+            _lock=threading.Lock(),time=clock,_process=Mock(),print=Mock()))
         return env, proc
 
     def test_immediate_exit_not_success(self):
@@ -73,14 +74,13 @@ class WorkerState(unittest.TestCase):
 
     def test_failed_existing_stop_does_not_clear_reference(self):
         e,p=self.env(active=True)
-        e["os"].getpgid.side_effect=PermissionError
-        p.terminate.side_effect=PermissionError
+        e["subprocess"].run.side_effect=PermissionError
         self.assertFalse(e["stop"]())
         self.assertIs(e["_proc"],p)
         self.assertIsNone(e["activity_observation"]())
 
-    def test_forced_stop_is_not_confirmed(self):
-        e,p=self.env(active=True);p.wait.side_effect=TimeoutError
+    def test_helper_exit_is_not_confirmed_while_process_alive(self):
+        e,p=self.env(active=True);e["subprocess"].run.return_value.returncode=0
         self.assertFalse(e["stop"]())
         self.assertIsNone(e["activity_observation"]())
 
@@ -104,6 +104,7 @@ class WorkerState(unittest.TestCase):
         self.assertTrue(e['stop']())
         self.assertIs(e['activity_observation'](),False)
         e['os'].killpg.assert_called_once_with(42,0)
+        e["subprocess"].run.assert_not_called()
         p.terminate.assert_not_called()
 
     def test_exited_leader_with_group_still_present_remains_unknown(self):
@@ -112,6 +113,9 @@ class WorkerState(unittest.TestCase):
         self.assertIs(e['_proc'],p)
         self.assertIsNone(e['activity_observation']())
         self.assertTrue(all(c.args==(42,0) for c in e['os'].killpg.call_args_list))
+        e["subprocess"].run.assert_called_once_with(
+            ["sudo","-n","/usr/local/bin/fennec-monitor-stop","42"],
+            capture_output=True, timeout=12, check=False)
 
     def test_group_permission_error_never_confirms_idle(self):
         e,p=self.env(active=True);p.poll.return_value=0
@@ -130,17 +134,17 @@ class WorkerState(unittest.TestCase):
 
     def test_delayed_group_exit_confirms_without_repeat_signal(self):
         e,p=self.env(active=True);p.poll.side_effect=[None,0,0]
-        e['os'].killpg.side_effect=[None,None,ProcessLookupError]
+        e['os'].killpg.side_effect=[None,ProcessLookupError]
         self.assertTrue(e['stop']())
         self.assertIs(e['activity_observation'](),False)
-        self.assertEqual([c.args[1] for c in e['os'].killpg.call_args_list],[15,0,0])
+        self.assertEqual([c.args[1] for c in e['os'].killpg.call_args_list],[0,0])
 
-    def test_forced_exit_requires_positive_absence_of_group(self):
+    def test_helper_stop_requires_positive_absence_of_group(self):
         e,p=self.env(active=True);p.poll.side_effect=[None,-9]
-        p.wait.side_effect=TimeoutError
+        e['subprocess'].run.return_value.returncode=0
         e['os'].killpg.side_effect=self.no_group
         self.assertTrue(e['stop']())
-        self.assertEqual([c.args[1] for c in e['os'].killpg.call_args_list],[15,9,0])
+        self.assertEqual([c.args[1] for c in e['os'].killpg.call_args_list],[0])
 
     def test_real_inert_child_process_exits_and_group_is_gone(self):
         # Only a local sleep fixture, never a service or network tool.
@@ -149,6 +153,11 @@ class WorkerState(unittest.TestCase):
         try:
             e,_=self.env(proc=proc,active=True)
             e.update(os=os,signal=signal,time=time)
+            def stop_fixture(*args,**kwargs):
+                proc.terminate()
+                proc.wait(timeout=5)
+                return SimpleNamespace(returncode=0)
+            e['subprocess'].run.side_effect=stop_fixture
             self.assertTrue(e['stop']())
             self.assertIs(e['activity_observation'](),False)
             self.assertIsNotNone(proc.poll())
@@ -158,6 +167,26 @@ class WorkerState(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=5)
+
+    def test_orphaned_group_and_reader_are_released_by_helper(self):
+        # App-side reproduction: the session leader is already gone while
+        # the worker remains in a blocked pipe read. The helper is mocked.
+        e,p=self.env(active=True)
+        p.poll.return_value=0
+        alive=[True]
+        e['_thread']=SimpleNamespace(is_alive=lambda:alive[0])
+        def observed_group(pid,sig):
+            self.assertEqual((pid,sig),(42,0))
+            if not alive[0]:
+                raise ProcessLookupError
+        e['os'].killpg.side_effect=observed_group
+        def stop_fixture(*args,**kwargs):
+            alive[0]=False
+            return SimpleNamespace(returncode=0)
+        e['subprocess'].run.side_effect=stop_fixture
+        self.assertTrue(e['stop']())
+        self.assertIs(e['activity_observation'](),False)
+        e['subprocess'].run.assert_called_once()
 
     def test_repeated_stop_is_not_start(self):
         e,p=self.env()
@@ -336,6 +365,87 @@ class ViewBoundaries(unittest.TestCase):
         self.assertFalse(response["live_available"])
         e["merge_traffic"].assert_called_once_with("FIXTURE-A",{},rid="new-context")
         e["vigie_monitor"].timestamps.assert_not_called()
+
+
+class MonitorStopHelper(unittest.TestCase):
+    def helper(self):
+        return runpy.run_path(str(ROOT/'system/fennec-monitor-stop'))['stop_group']
+
+    def test_unrelated_group_and_missing_anchor_never_signal(self):
+        stop=self.helper();env=stop.__globals__
+        valid=dict(pid=42,state='S',pgid=42,sid=42,start=1,cgroup='fixture')
+        for member,anchored in ((dict(valid,cgroup='other'),True),(dict(valid,sid=43),True),(valid,False)):
+            with self.subTest(member=member,anchored=anchored):
+                env.update(group_members=Mock(return_value=[member]),monitor_anchor=Mock(return_value=anchored),
+                           request_exit=Mock())
+                self.assertFalse(stop(42,'fixture'))
+                env['request_exit'].assert_not_called()
+
+    def test_reused_pid_identity_refuses_all_signals(self):
+        stop=self.helper();env=stop.__globals__
+        original=dict(pid=42,state='S',pgid=42,sid=42,start=1,cgroup='fixture')
+        env.update(group_members=Mock(return_value=[original]), monitor_anchor=Mock(return_value=True),
+                   read_member=Mock(return_value=dict(original,start=99)),request_exit=Mock())
+        with patch.object(os,'pidfd_open',return_value=10),patch.object(os,'close') as close:
+            self.assertFalse(stop(42,'fixture'))
+            env['request_exit'].assert_not_called()
+            close.assert_called_once_with(10)
+
+    def test_forced_signal_excludes_cleanup_shell(self):
+        stop=self.helper();env=stop.__globals__
+        shell=dict(pid=42,state='S',pgid=42,sid=42,start=1,cgroup='fixture')
+        child=dict(shell,pid=43,start=2)
+        env.update(group_members=Mock(return_value=[shell,child]),
+                   monitor_anchor=lambda member:member["pid"]==42,
+                   read_member=lambda pid:shell if pid==42 else child,
+                   exited=Mock(return_value=False),wait_handles=Mock(),request_exit=Mock())
+        with patch.object(os,'pidfd_open',side_effect=lambda pid:pid+100),patch.object(os,'close'):
+            self.assertFalse(stop(42,'fixture'))
+        self.assertEqual([(c.args[0],c.args[1]) for c in env['request_exit'].call_args_list],
+                         [(142,signal.SIGTERM),(143,signal.SIGTERM),(143,signal.SIGKILL)])
+
+    def test_orphaned_inert_session_with_open_pipe(self):
+        # Spawn only an inert Python child of a session leader that exits.
+        # Substitute the anchor predicate for this exact fixture, never
+        # execute the privileged helper or any monitoring program.
+        leader=subprocess.Popen([sys.executable,'-c',
+            'import os,time; p=os.fork(); '
+            'p and os._exit(0); print(os.getpid(),flush=True); time.sleep(20)'],
+            start_new_session=True,stdout=subprocess.PIPE,text=True)
+        child=None;child_fd=None;worker=None
+        try:
+            child=int(leader.stdout.readline())
+            child_fd=os.pidfd_open(child)
+            leader.wait(timeout=5)
+            worker=threading.Thread(target=leader.stdout.read,daemon=True);worker.start()
+            self.assertTrue(worker.is_alive())
+            stop=self.helper();env=stop.__globals__
+            cgroup=Path('/proc/self/cgroup').read_text().strip()
+            env['monitor_anchor']=lambda member:member['pid']==child
+            self.assertTrue(stop(leader.pid,cgroup))
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+        finally:
+            if child_fd is not None:
+                try:
+                    signal.pidfd_send_signal(child_fd,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                finally:
+                    os.close(child_fd)
+            if leader.poll() is None:leader.kill()
+            leader.wait(timeout=5)
+            if worker is not None:worker.join(5)
+            leader.stdout.close()
+
+    def test_root_entry_rejects_unprivileged_or_invalid_requests(self):
+        helper=runpy.run_path(str(ROOT/'system/fennec-monitor-stop'))
+        main=helper['main']
+        with patch.object(os,'geteuid',return_value=1000):
+            self.assertEqual(main(['42']),2)
+        with patch.object(os,'geteuid',return_value=0):
+            for args in ([],['0','42'],['-42'],['x'],['42;oops']):
+                self.assertEqual(main(args),2)
 
 
 if __name__=="__main__":

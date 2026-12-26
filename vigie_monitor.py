@@ -237,7 +237,7 @@ def _stop_exit_observed(proc):
 
 
 def stop():
-    """Keep the existing termination sequence; confirm only verified exit."""
+    """Cancel the tracked session; confirm only verified exit."""
     global _proc, _force_dns, _launch_failed
     p = _proc
     if p is None:
@@ -249,33 +249,34 @@ def stop():
                 _force_dns = False
                 return True
             return monitor_state["active"] is False
-    confirmed = False
     with _lock:
         monitor_state["active"] = None
-    try:
-        if p.poll() is None:
-            os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+    helper_status = "not-needed"
+    confirmed = _stop_exit_observed(p)
+    if not confirmed:
+        # The original sudo leader can disappear while privileged children
+        # retain its session. The dedicated stop-only helper verifies the
+        # actual monitor shell, service cgroup and private session before
+        # signaling members. Never target a PID by name or guess its group.
+        helper_status = "invalid-tracked-pid"
+        if type(p.pid) is int and p.pid > 1:
             try:
-                p.wait(timeout=5)
-                # A return code alone is not evidence that the group is gone.
-            except Exception:
-                os.killpg(os.getpgid(p.pid), signal.SIGKILL)
-    except Exception:
-        try:
-            p.terminate()
-        except Exception:
-            pass
-    # The leader may have exited before Stop or just after a termination
-    # request. Give the group/reader a bounded interval to settle, without
-    # retries of any termination signal. Absence of the local group does not
-    # assert rollback of unrelated network configuration.
-    deadline = time.monotonic() + 1.0
-    while True:
-        confirmed = _stop_exit_observed(p)
-        remaining = deadline - time.monotonic()
-        if confirmed or remaining <= 0:
-            break
-        time.sleep(min(0.05, remaining))
+                result = subprocess.run(
+                    ["sudo", "-n", "/usr/local/bin/fennec-monitor-stop", str(p.pid)],
+                    capture_output=True, timeout=12, check=False,
+                )
+                helper_status = "exit-" + str(result.returncode)
+            except (OSError, subprocess.SubprocessError):
+                helper_status = "unavailable"
+            deadline = time.monotonic() + 2.0
+            while True:
+                confirmed = _stop_exit_observed(p)
+                remaining = deadline - time.monotonic()
+                if confirmed or remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+    print("Sentry stop diagnostic: tracked_pid=%s helper=%s confirmed=%s" %
+          (p.pid, helper_status, confirmed), flush=True)
     with _lock:
         if confirmed:
             _proc = None

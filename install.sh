@@ -238,6 +238,7 @@ echo "==> Installing the launcher scripts..."
 sudo cp "$SYS/fennec-clear-handshakes" /usr/local/bin/fennec-clear-handshakes
 sudo cp "$SYS/fennec-netscan" /usr/local/bin/fennec-netscan
 sudo cp "$SYS/fennec-monitor" /usr/local/bin/fennec-monitor
+sudo install -o root -g root -m 0755 "$SYS/fennec-monitor-stop" /usr/local/bin/fennec-monitor-stop
 sudo cp "$SYS/fennec-wifi-scan" /usr/local/bin/fennec-wifi-scan
 sudo cp "$SYS/fennec-dns-force" /usr/local/bin/fennec-dns-force
 sudo cp "$SYS/fennec-wifi-connect" /usr/local/bin/fennec-wifi-connect
@@ -293,6 +294,12 @@ echo "==> Setting up Fennec's sudo rights..."
 sudo sed "s/__USER__/$USER_NAME/" "$SYS/fennec.sudoers" \
     | sudo tee /etc/sudoers.d/fennec > /dev/null
 sudo chmod 440 /etc/sudoers.d/fennec
+STOP_SUDOERS=$(mktemp)
+sed "s/__USER__/$USER_NAME/" "$SYS/fennec-monitor-stop.sudoers" > "$STOP_SUDOERS"
+sudo visudo -cf "$STOP_SUDOERS"
+sudo install -o root -g root -m 0440 "$STOP_SUDOERS" /etc/sudoers.d/fennec-monitor-stop
+rm -f "$STOP_SUDOERS"
+
 
 # --- Bjorn (LAN scan/attack) ---
 echo "==> Installing Bjorn..."
