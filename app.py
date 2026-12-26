@@ -666,28 +666,35 @@ def refresh_crashed():
 _sly_logged = {"bssid": None}
 _sly_history_lock = _threading.Lock()
 _sly_history_kind = None
+_sly_history_uncertain = False
 
 
 def sly_history_event(kind, event):
     """Fixed, deduplicated journal markers; never include target or result data."""
-    global _sly_history_kind
+    global _sly_history_kind, _sly_history_uncertain
     with _sly_history_lock:
         if event == "start":
             message = "Sly session recorded"
         elif event == "end" and _sly_history_kind == kind:
             message = "Sly session ended"
-        elif event == "uncertain" and _sly_history_kind == kind:
+        elif event == "uncertain" and _sly_history_kind == kind and not _sly_history_uncertain:
             message = "Sly stop unconfirmed"
         else:
             return
         try:
-            log_event("cracking", "warn" if event == "uncertain" else "info", message)
+            recorded = log_event("cracking", "warn" if event == "uncertain" else "info", message)
         except (OSError, ValueError, TypeError):
             return
         if event == "start":
             _sly_history_kind = kind
+            _sly_history_uncertain = False
         elif event == "end":
             _sly_history_kind = None
+            _sly_history_uncertain = False
+        elif event == "uncertain" and recorded:
+            # One warning per unresolved session. Never clear the pending
+            # activity or imply a successful stop. Retry an unavailable write.
+            _sly_history_uncertain = True
 
 
 def sly_private_response(payload):
@@ -3542,6 +3549,15 @@ def journal_clear():
     except power_store.Unavailable:
         return jsonify(ok=False, error="Journal clear not confirmed."), 503
     return jsonify(ok=True)
+
+
+@app.errorhandler(409)
+def _activity_conflict(error):
+    # Preserve the denial status and guard. Other conflicts keep their
+    # existing behavior; no retry or state mutation from this page.
+    if error.description == "Sly activity is not confirmed idle.":
+        return render_template("sly_conflict.html"), 409, {"Cache-Control": "no-store"}
+    return error
 
 
 @app.errorhandler(500)

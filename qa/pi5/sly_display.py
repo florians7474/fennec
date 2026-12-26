@@ -51,6 +51,15 @@ class SlyDisplay(DisplayBase):
     def unknown(self):
         self.p.wait_for_function("document.getElementById('status').textContent.startsWith('Status unknown')")
         self.assertEqual(self.p.locator('#sname').inner_text(),'Unknown')
+    def test_conflict_page_has_passive_recovery_links(self):
+        for w,h in ((480,320),(640,480)):
+            self.open(name="sly_conflict.html",w=w,h=h)
+            self.assertIn("Activity not confirmed idle",self.p.locator("h1").inner_text())
+            self.assertEqual(self.p.locator("nav a").count(),3)
+            for link in self.p.locator("nav a").all():
+                self.assertGreaterEqual(link.bounding_box()["height"],44)
+            self.assertEqual(self.p.locator("form").count(),0)
+
     def test_offline_clears_previous_status(self):
         self.open();self.refresh('offline');self.unknown()
     def test_http_error_is_unknown(self):

@@ -91,6 +91,23 @@ class ServerStatus(unittest.TestCase):
             env["read_unit_states"]=lambda _:{"fennec-wps.service":source}
             self.assertIs(env["wps_observation"](),expected)
 
+class ConflictResponse(unittest.TestCase):
+    def test_sly_conflict_preserves_409_and_other_errors(self):
+        render=Mock(return_value="fixture")
+        env=isolate("app.py",{"_activity_conflict"},dict(render_template=render))
+        error=SimpleNamespace(description="Sly activity is not confirmed idle.")
+        self.assertEqual(env["_activity_conflict"](error),("fixture",409,{"Cache-Control":"no-store"}))
+        render.assert_called_once_with("sly_conflict.html")
+        other=SimpleNamespace(description="Other activity conflict")
+        self.assertIs(env["_activity_conflict"](other),other)
+        self.assertEqual(render.call_count,1)
+    def test_conflict_page_has_only_passive_navigation(self):
+        html=(ROOT/"templates/sly_conflict.html").read_text()
+        self.assertIn('href="/journal"',html)
+        self.assertNotIn("<script",html)
+        self.assertNotIn("<form",html)
+        self.assertNotIn("/cracking/",html)
+
 class History(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -110,10 +127,32 @@ class History(unittest.TestCase):
         self.assertEqual(self.history.summarize_sessions(events,"cracking")[0]["state"],"Unconfirmed")
     def test_markers_are_fixed_and_deduplicated(self):
         env=isolate("app.py",{"sly_history_event"},dict(_sly_history_lock=threading.Lock(),
-                    _sly_history_kind=None,log_event=Mock()))
+                    _sly_history_kind=None,_sly_history_uncertain=False,log_event=Mock()))
         event=env["sly_history_event"];event("local","start");event("wps","end");event("local","end");event("local","end")
         self.assertEqual([c.args[2] for c in env["log_event"].call_args_list],
                          ["Sly session recorded","Sly session ended"])
+    def test_repeated_uncertain_stop_logged_once_per_session(self):
+        log=Mock(return_value=True)
+        env=isolate("app.py",{"sly_history_event"},dict(_sly_history_lock=threading.Lock(),
+                    _sly_history_kind=None,_sly_history_uncertain=False,log_event=log))
+        event=env["sly_history_event"]
+        for _ in range(2):
+            event("local","start")
+            for _ in range(15):
+                event("local","uncertain")
+            self.assertEqual(env["_sly_history_kind"],"local")
+            event("local","end")
+            self.assertIsNone(env["_sly_history_kind"])
+        self.assertEqual([c.args[2] for c in log.call_args_list],
+            ["Sly session recorded","Sly stop unconfirmed","Sly session ended"]*2)
+    def test_unavailable_warning_write_is_retried(self):
+        log=Mock(side_effect=[True,False,True])
+        env=isolate("app.py",{"sly_history_event"},dict(_sly_history_lock=threading.Lock(),
+                    _sly_history_kind=None,_sly_history_uncertain=False,log_event=log))
+        event=env["sly_history_event"];event("local","start")
+        event("local","uncertain");self.assertFalse(env["_sly_history_uncertain"])
+        event("local","uncertain");self.assertTrue(env["_sly_history_uncertain"])
+        event("local","uncertain");self.assertEqual(log.call_count,3)
     def test_unknown_module_no_data(self):
         self.assertEqual(self.history.summarize_sessions([{}],"other"),[])
 
