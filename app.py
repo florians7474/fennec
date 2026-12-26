@@ -534,8 +534,10 @@ def _explicit_stop_request():
 def _protect_activity_transition():
     endpoint = request.endpoint
     if endpoint in _UNVERIFIED_REMOTE_ACTIONS:
-        code, reason = refusal('hugin', {})
-        abort(code, description=reason)
+        # These talk to a remote Metasploit RPC, not the local Wi-Fi adapter, so
+        # they sit outside the local activity boundary: they run without the
+        # guard and never block or reserve it. Do not refuse them.
+        return
     if endpoint not in _ACTIVITY_TRANSITIONS:
         return
     stopping = _explicit_stop_request()

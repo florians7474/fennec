@@ -314,11 +314,17 @@ def session_run(sid, cmd, wait=2.0):
 
 
 class RunRead(list):
-    """Existing history rows, with absent/unreadable states kept distinct."""
-    def __init__(self, rows=(), *, available, missing=False):
+    """Existing history rows, with absent/unreadable states kept distinct.
+
+    `corrupt` means the file exists but its content is unusable (invalid JSON or
+    wrong shape), as opposed to a transient I/O error where the real history may
+    still be there and must not be overwritten.
+    """
+    def __init__(self, rows=(), *, available, missing=False, corrupt=False):
         super().__init__(rows)
         self.available = available
         self.missing = missing
+        self.corrupt = corrupt
 
 
 def read_runs():
@@ -328,7 +334,11 @@ def read_runs():
     except FileNotFoundError:
         # A dangling symlink is not a new history file.
         return RunRead(available=False, missing=not os.path.lexists(RUNS))
-    except (OSError, ValueError):
+    except ValueError:
+        # Present but not valid JSON: unusable content, safe to start over.
+        return RunRead(available=False, corrupt=True)
+    except OSError:
+        # Transient I/O: the real history may still be there, keep it.
         return RunRead(available=False)
     if not isinstance(rows, list) or any(
         not isinstance(row, dict) or
@@ -336,7 +346,7 @@ def read_runs():
             for key in ("module", "ts", "ip"))
         for row in rows
     ):
-        return RunRead(available=False)
+        return RunRead(available=False, corrupt=True)
     return RunRead(rows, available=True)
 
 
@@ -344,9 +354,14 @@ def log_run(entry):
     import logging
 
     runs = read_runs()
-    if not runs.available and not runs.missing:
+    if not runs.available and not runs.missing and not runs.corrupt:
+        # Unreadable for a transient reason: do not overwrite real history.
         logging.warning("Hugin: existing activity history unavailable; not overwritten")
         return False
+    if runs.corrupt:
+        # The stored history is unusable anyway; start a fresh one.
+        logging.warning("Hugin: activity history corrupt; starting a fresh history")
+        runs = RunRead(available=True)
     runs.insert(0, entry)
     try:
         _write_private_json(RUNS, runs[:100])
