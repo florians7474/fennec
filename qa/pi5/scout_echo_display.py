@@ -60,6 +60,7 @@ class EchoDisplay(DisplayBase):
             else:
                 self.unexpected.append((req.method,u));route.abort()
         ctx.route('**/*',intercept)
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));ctx.route("**/static/kiosk-scroll.js", lambda r: r.fulfill(status=200,content_type="application/javascript",path=ROOT/"static/kiosk-scroll.js"))
         self.p=ctx.new_page();self.p.set_default_timeout(5000);self.p.goto(BASE+'/')
         self.p.wait_for_function("document.getElementById('gpsbadge').classList.contains('ok')")
         self.p.wait_for_function("map._loaded===true")

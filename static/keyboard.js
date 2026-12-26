@@ -44,7 +44,7 @@
     var s = document.createElement("style");
     s.id = "fk-style";
     s.textContent =
-      "#fk{position:fixed;left:0;right:0;bottom:0;z-index:99999;" +
+      "#fk{position:absolute;left:0;right:0;bottom:0;z-index:99999;" +
       "background:#161b22;border-top:1px solid #30363d;" +
       "padding:4px;box-sizing:border-box;font-family:system-ui,sans-serif;" +
       "user-select:none;-webkit-user-select:none;touch-action:manipulation;}" +
@@ -95,7 +95,7 @@
     // and a position:fixed child of a transformed element is placed relative to
     // that element (inconsistently across Chromium versions), which threw the
     // keyboard off to one side. On <html> there is no transformed ancestor, so
-    // fixed positioning is reliable; place() then rotates it into place.
+    // the absolute keyboard stays inside the logical console frame; place() then rotates it.
     document.documentElement.appendChild(kb);
 
     // Keep taps on the keyboard from blurring the field.
@@ -200,7 +200,7 @@
       kb.style.top = kb.style.left = kb.style.right = kb.style.bottom = "";
       return;
     }
-    var vw = window.innerWidth, vh = window.innerHeight;
+    var vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
     kb.style.top = "0";
     kb.style.left = "0";
     kb.style.right = "auto";

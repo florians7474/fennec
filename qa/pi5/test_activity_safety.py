@@ -213,6 +213,16 @@ class SourceWiring(unittest.TestCase):
         self.assertIn('_activity_transition.acquire', calls(defs['_protect_activity_transition']))
         self.assertIn('_activity_transition.release', calls(defs['_release_activity_transition']))
 
+    def test_all_console_pages_share_handheld_frame(self):
+        for path in (ROOT/'templates').glob('*.html'):
+            with self.subTest(page=path.name):
+                text=path.read_text()
+                self.assertEqual(text.count('href="/static/kiosk-scroll.css"'),text.count('</head>'))
+                self.assertIn('content="width=480, initial-scale=1',text)
+        css=(ROOT/'static/kiosk-scroll.css').read_text()
+        self.assertIn('width: min(480px, 100vw)',css)
+        self.assertIn('height: min(320px, 100vh)',css)
+
     def test_vertical_scroll_contract_and_fullscreen_exceptions(self):
         pages=('connection','crack_gpu','crack_result','cracking','hugin','hugin_activity','hugin_file',
                'hugin_files','hugin_machine','hugin_msf','hugin_plan','journal','mirage','mirage_portal',
@@ -225,7 +235,9 @@ class SourceWiring(unittest.TestCase):
                 self.assertIn('href="/static/kiosk-scroll.css"',text)
                 self.assertIn('kiosk-scroll"',text)
         for name in ('home','map'):
-            self.assertNotIn('kiosk-scroll.css',(ROOT/'templates'/f'{name}.html').read_text())
+            text=(ROOT/'templates'/f'{name}.html').read_text()
+            self.assertIn('href="/static/kiosk-scroll.css"',text)
+            self.assertNotRegex(text,r'class="[^"]*\bkiosk-scroll\b')
         self.assertNotIn('::-webkit-scrollbar { width:0;', (ROOT/'templates'/'journal.html').read_text())
 
     def test_local_action_handlers_have_defensive_checks(self):

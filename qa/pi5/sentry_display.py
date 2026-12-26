@@ -100,7 +100,7 @@ class SentryDisplay(unittest.TestCase):
                 else:route.abort()
             else:unexpected.append((r.method,r.url));route.abort()
         ctx.route("**/*",intercept)
-        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));ctx.route("**/static/kiosk-scroll.js", lambda r: r.fulfill(status=200,content_type="application/javascript",path=ROOT/"static/kiosk-scroll.js"))
         p=ctx.new_page();p.set_default_timeout(5000);p.goto(BASE+"/");p.wait_for_timeout(120)
         self.addCleanup(lambda:self.assertFalse(unexpected,"unexpected actual network request"))
         self.p=p
@@ -224,7 +224,7 @@ class SentryDisplay(unittest.TestCase):
                 with self.subTest(name=name,w=w,h=h):
                     p=self.open(name,width=w,height=h)
                     body=p.locator("body").bounding_box()
-                    self.assertEqual((body["width"],body["height"]),(w,h))
+                    self.assertEqual((body["width"],body["height"]),(480,320))
                     back=p.locator(".back").bounding_box()
                     self.assertGreaterEqual(back["width"],44)
                     self.assertGreaterEqual(back["height"],44)

@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=480, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Fennec — PIN</title>
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -27,11 +27,12 @@
   .msg { max-width:calc(100% - 12px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   button:focus-visible { outline:2px solid #01F994; outline-offset:1px; }
   .link.danger { color:#f85149; }
-  .back { position:fixed; top:8px; left:8px; z-index:10; width:46px; height:44px;
+  .back { position:absolute; top:8px; left:8px; z-index:10; width:46px; height:44px;
     background:#161b22; border:1px solid #30363d; border-radius:10px;
     color:#e6edf3; font-size:22px; line-height:1; }
   .back:active { background:#21262d; }
 </style>
+<link rel="stylesheet" href="/static/kiosk-scroll.css">
 </head>
 <body>
   <button class="back" onclick="location.href='/'" aria-label="Back">&#8592;</button>

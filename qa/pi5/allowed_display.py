@@ -83,7 +83,7 @@ class AllowedDisplay(unittest.TestCase):
                 r.abort()
 
         ctx.route("**/*", route)
-        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));ctx.route("**/static/kiosk-scroll.js", lambda r: r.fulfill(status=200,content_type="application/javascript",path=ROOT/"static/kiosk-scroll.js"))
         p = ctx.new_page()
         p.set_default_timeout(3500)
         p.goto(BASE + path)

@@ -81,7 +81,7 @@ class DisplayBase(unittest.TestCase):
             else:
                 self.unexpected.append((req.method,url));route.abort()
         ctx.route('**/*',intercept)
-        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"))
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));ctx.route("**/static/kiosk-scroll.js", lambda r: r.fulfill(status=200,content_type="application/javascript",path=ROOT/"static/kiosk-scroll.js"))
         page=ctx.new_page();page.set_default_timeout(5000);page.goto(BASE+'/');self.p=page
         return page
 
@@ -89,6 +89,7 @@ class DisplayBase(unittest.TestCase):
         self.assertFalse(self.unexpected,'Unexpected real navigation/request')
 
     def touch_bounds(self, selectors, width, height):
+        width, height = (min(320,width),min(480,height)) if width < 480 and height > width else (min(480,width),min(320,height))
         self.assertEqual(self.p.locator('body').bounding_box()['width'],width)
         self.assertEqual(self.p.locator('body').bounding_box()['height'],height)
         for selector in selectors:

@@ -129,7 +129,7 @@ class HuginDisplay(DisplayBase):
                 with self.subTest(page=page,width=w,height=h):
                     self.open(page,width=w,height=h)
                     body=self.p.locator("body").bounding_box()
-                    self.assertEqual((body["width"],body["height"]),(w,h))
+                    self.assertEqual((body["width"],body["height"]),(480,320))
                     back=self.p.locator(".back").bounding_box()
                     self.assertGreaterEqual(back["width"],44)
                     self.assertGreaterEqual(back["height"],44)

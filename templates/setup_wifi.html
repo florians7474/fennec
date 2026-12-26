@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=480, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Fennec — Wi-Fi</title>
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
@@ -29,7 +29,7 @@
   .btn.primary { background:#01F994; border-color:#01F994; color:#07120c; font-weight:700; }
   .btn:active { filter:brightness(1.15); }
   /* password + keyboard panel */
-  .panel { position:fixed; inset:0; background:#0d1117; display:none; flex-direction:column; }
+  .panel { position:absolute; inset:0; z-index:10; background:#0d1117; display:none; flex-direction:column; }
   .panel.show { display:flex; }
   .pbar { padding:8px 12px; }
   .pbar .for { font-size:13px; color:#8b949e; }
@@ -54,6 +54,7 @@
   html[data-portrait] .key { flex:1 0 40px; min-width:40px; }
 </style>
 <link rel="stylesheet" href="/static/kiosk-scroll.css">
+<script defer src="/static/kiosk-scroll.js"></script>
 </head>
 <body>
   <div class="wrap">

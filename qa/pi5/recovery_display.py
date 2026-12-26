@@ -55,6 +55,7 @@ class RecoveryDisplay(unittest.TestCase):
                 unexpected.append((request.method, request.url))
                 route.abort()
         ctx.route('**/*', fixture)
+        ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));ctx.route("**/static/kiosk-scroll.js", lambda r: r.fulfill(status=200,content_type="application/javascript",path=ROOT/"static/kiosk-scroll.js"))
         page = ctx.new_page()
         page.goto(BASE + '/')
         links = page.locator('nav a')

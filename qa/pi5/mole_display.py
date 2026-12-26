@@ -37,7 +37,7 @@ class MoleDisplay(unittest.TestCase):
             if r.request.url==BASE:r.fulfill(status=200,content_type='text/html',body=self.html)
             elif r.request.url.startswith(BASE+'static/'):r.fulfill(status=200,body='')
             else:unexpected.append(r.request.url);r.abort()
-        ctx.route('**/*',route);ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));p=ctx.new_page();p.goto(BASE);p.wait_for_timeout(100)
+        ctx.route('**/*',route);ctx.route("**/static/kiosk-scroll.css", lambda r: r.fulfill(status=200,content_type="text/css",path=ROOT/"static/kiosk-scroll.css"));ctx.route("**/static/kiosk-scroll.js", lambda r: r.fulfill(status=200,content_type="application/javascript",path=ROOT/"static/kiosk-scroll.js"));p=ctx.new_page();p.goto(BASE);p.wait_for_timeout(100)
         self.addCleanup(lambda:self.assertEqual(unexpected,[]));return p
     def status(self,p):return p.locator('#status').inner_text()
     def test_http_failure_not_idle(self):

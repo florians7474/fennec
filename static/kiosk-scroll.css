@@ -1,12 +1,57 @@
+/* The v1.4 console is the 480 × 320 handheld display, not a desktop app.
+   Keep the same logical frame in a larger browser. A physically portrait
+   viewport can still use the handheld dimensions swapped; the existing
+   server-injected rotation CSS continues to control the rotated body. */
+html, body {
+  width: min(480px, 100vw);
+  height: min(320px, 100vh);
+  overflow: hidden;
+  position: relative;
+}
+body { flex: none; }
+@media (orientation: portrait) and (max-width: 479px) {
+  html, body {
+    width: min(320px, 100vw);
+    height: min(480px, 100vh);
+  }
+}
+
 /* Local kiosk vertical scroll areas; no change to the horizontal Home pager
-   or full-screen interactive map. Keep an accessible rail even on touch. */
+   or interactive map. Keep an accessible rail even on touch. */
 .kiosk-scroll {
   min-height: 0;
   overflow-y: scroll !important;
   scrollbar-gutter: stable;
   scrollbar-width: auto;
+  scrollbar-color: auto;
 }
 .kiosk-scroll::-webkit-scrollbar { width: 10px !important; height: 10px; }
 .kiosk-scroll::-webkit-scrollbar-track { background: #21262d; border-left: 1px solid #30363d; }
 .kiosk-scroll::-webkit-scrollbar-thumb { background: #727e8b; border: 2px solid #21262d; border-radius: 8px; }
 .kiosk-scroll::-webkit-scrollbar-thumb:hover { background: #a1aab5; }
+
+/* Paint the same rail even on Chromium builds that reserve the native
+   scrollbar gutter but omit its pixels. The native scrollbar remains the
+   no-script fallback; touch and wheel scrolling still use the real area. */
+.fennec-scroll-rail {
+  position: absolute;
+  z-index: 1;
+  width: 10px;
+  background: #21262d;
+  border-left: 1px solid #30363d;
+  box-sizing: border-box;
+  touch-action: none;
+  user-select: none;
+}
+.fennec-scroll-rail[hidden] { display: none; }
+.fennec-scroll-rail:focus-visible { outline: 1px solid #a1aab5; outline-offset: -1px; }
+.fennec-scroll-thumb {
+  position: absolute;
+  left: 1px;
+  right: 2px;
+  min-height: 12px;
+  background: #727e8b;
+  border-radius: 8px;
+  pointer-events: none;
+}
+.fennec-scroll-rail:hover .fennec-scroll-thumb { background: #a1aab5; }

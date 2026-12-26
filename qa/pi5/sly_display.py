@@ -80,11 +80,17 @@ class SlyDisplay(DisplayBase):
                     self.assertEqual(self.p.locator('nav a').count(),2)
 
     def test_result_scrollbar_visible_and_stop_reachable(self):
-        for w,h in ((480,320),(320,480),(640,480)):
+        for w,h in ((480,320),(320,480),(640,480),(1280,720)):
             with self.subTest(w=w,h=h):
                 self.open(mode="longlog",w=w,h=h)
                 self.p.wait_for_function("document.querySelectorAll('#log .jline').length===24")
                 body=self.p.locator(".body")
+                expected=(320,480) if (w,h)==(320,480) else (480,320)
+                frame=self.p.locator("body").bounding_box()
+                self.assertEqual((frame["width"],frame["height"]),expected)
+                rail=body.bounding_box()
+                self.assertAlmostEqual(rail["x"]+rail["width"],expected[0],delta=1)
+                self.assertGreaterEqual(body.evaluate("e=>e.offsetWidth-e.clientWidth"),10)
                 self.assertEqual(body.evaluate("e=>getComputedStyle(e).overflowY"),"scroll")
                 self.assertEqual(body.evaluate("e=>getComputedStyle(e,'::-webkit-scrollbar').width"),"10px")
                 self.assertTrue(body.evaluate("e=>e.scrollHeight>e.clientHeight"))
@@ -93,11 +99,37 @@ class SlyDisplay(DisplayBase):
                 stop=self.p.locator("#stopbtn")
                 self.assertTrue(stop.is_visible())
                 bounds=stop.bounding_box()
-                self.assertLessEqual(bounds["y"]+bounds["height"],h+1)
+                self.assertLessEqual(bounds["y"]+bounds["height"],expected[1]+1)
                 initial=body.evaluate("e=>e.scrollTop")
                 self.refresh("longlog")
                 self.p.wait_for_function("poll===null")
                 self.assertLessEqual(abs(body.evaluate("e=>e.scrollTop")-initial),1)
+    def test_visible_scroll_rail_tracks_and_drags_real_scroll(self):
+        for w,h in ((480,320),(1280,720)):
+            with self.subTest(w=w,h=h):
+                self.open(mode="longlog",w=w,h=h)
+                self.p.wait_for_function("document.querySelectorAll('#log .jline').length===24")
+                rail=self.p.locator('.fennec-scroll-rail')
+                self.p.wait_for_function("Number(document.querySelector('.fennec-scroll-rail').getAttribute('aria-valuemax'))>0")
+                self.assertTrue(rail.is_visible())
+                self.assertEqual(rail.evaluate("e=>getComputedStyle(e).backgroundColor"),"rgb(33, 38, 45)")
+                thumb=rail.locator('.fennec-scroll-thumb')
+                self.assertTrue(thumb.is_visible())
+                r=rail.bounding_box()
+                self.assertAlmostEqual(r["x"]+r["width"],480,delta=1)
+                self.assertAlmostEqual(r["y"]+r["height"],320,delta=1)
+                a=thumb.bounding_box()
+                self.p.mouse.move(a["x"]+a["width"]/2,a["y"]+a["height"]/2)
+                self.p.mouse.down()
+                self.p.mouse.move(r["x"]+r["width"]/2,r["y"]+r["height"]-2,steps=8)
+                self.p.mouse.up()
+                self.p.wait_for_function("document.querySelector('.kiosk-scroll').scrollTop > 0")
+                area=self.p.locator('.kiosk-scroll')
+                self.assertGreater(area.evaluate("e=>e.scrollTop"),0)
+                rail.focus()
+                self.p.keyboard.press("Home")
+                self.p.wait_for_function("document.querySelector('.kiosk-scroll').scrollTop===0")
+
     def test_response_freshness_does_not_infer_completion(self):
         self.open(mode="longlog")
         self.p.wait_for_function("document.querySelector('#status-age').textContent.startsWith('Last status received:')")
