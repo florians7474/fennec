@@ -32,17 +32,17 @@
 <body>
   <div class="wrap">
     <div class="head">
-      <div class="check">&#10003;</div>
+      <div class="check">{% if conn.type %}&#10003;{% else %}!{% endif %}</div>
       <div class="htext">
-        <div class="title">Fennec is online</div>
+        <div class="title">{% if conn.type and ip %}Fennec is connected{% elif conn.type %}Connection detected{% else %}Connection not confirmed{% endif %}</div>
         <div class="sub">
-          {% if conn.type == "wifi" %}Connected to {{ conn.name }}{% else %}Connected{% endif %}
+          {% if conn.type == "wifi" %}Connected to {{ conn.name }}{% elif conn.type == "ethernet" %}Connected via Ethernet{% else %}Check Network connection{% endif %}
         </div>
       </div>
     </div>
 
     <div class="cards">
-      {% if ip %}
+      {% if conn.type and ip %}
       <div class="card">
         <div class="lbl">Web interface</div>
         <div class="val">http://{{ ip }}:5000</div>
@@ -50,13 +50,12 @@
       </div>
       <div class="card">
         <div class="lbl">SSH access</div>
-        <div class="val">ssh fennec@{{ ip }}</div>
-        <div class="hint">Password: <b>fennec</b> &middot; change it after the first login (passwd).</div>
+        <div class="val">ssh {{ user|default("your-user") }}@{{ ip }}</div>
+        <div class="hint">Use your configured Raspberry Pi account and authentication.</div>
       </div>
       {% else %}
       <div class="warn">
-        Connected, but no IP address was detected yet. Give it a few seconds,
-        then check your router, or reopen this screen.
+        {% if conn.type %}No usable IPv4 address detected on the connected interface yet. Reopen this screen after checking your router.{% else %}Network state is offline or unavailable. Return to the connection manager to check it.{% endif %}
       </div>
       {% endif %}
     </div>

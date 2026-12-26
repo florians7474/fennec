@@ -519,8 +519,8 @@ Notes:
   fennec-dns-force (Force DNS: block DoT/DoH) and fennec-clear-handshakes (delete
   captured handshakes). Each is granted by an exact-path rule in fennec.sudoers,
   so no broad sudo is given.
-- Connection uses two more sudo helpers, fennec-wifi-connect (clears a stale
-  profile, frees wlan0, rescans, then nmcli connect) and fennec-wifi-disconnect,
+- Connection uses two sudo helpers, fennec-wifi-connect (preserves profiles, uses a station-only
+  NetworkManager checkpoint and verifies activation) and fennec-wifi-disconnect,
   granted the same exact-path way in fennec.sudoers.
 - Bjorn runs web-only here, so its e-paper helper is replaced at install time by
   system/bjorn-epd_helper.py (copied over ~/Bjorn/epd_helper.py): a no-op stand-in

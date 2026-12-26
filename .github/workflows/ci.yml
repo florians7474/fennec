@@ -70,6 +70,9 @@ jobs:
       - name: Verify Allowed networks registry and explicit mutations (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_allowed_networks.py
 
+      - name: Verify station connection transactions and rollback (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_network_connection.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

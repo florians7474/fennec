@@ -206,3 +206,22 @@ suite is included in CI; the display suite requires Playwright and Chromium.
 Existing data retention and key display behavior are unchanged. The service
 serializes changes within its single launcher process; a malformed existing
 register is reported rather than silently replaced.
+
+
+## Station connection management (v1.4)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_network_connection.py
+    FENNEC_ROOT=. python3 -B qa/pi5/network_display.py
+
+The controller tests extract the station routes and read the privileged helper
+as a module without running its main entry point. All NetworkManager operations
+are fake, including activation, checkpoint creation, rollback and candidate
+profile persistence. The browser test uses offline synthetic routes at
+480 x 320 in four orientations and two larger viewports. No actual profiles,
+credentials, radio scans, connections or system commands are exercised.
+The new helper requires the system python3-dbus package and NetworkManager's
+checkpoint API. The installer copies both root helpers as before. Installing
+only the updated Flask code does not invoke an older helper; protocol mismatch
+is explicitly reported before any connection change. Real station association,
+credentials handling by the installed NetworkManager, DHCP, reconnection and
+physical touchscreen behavior require the Pi 5 bench validation.

@@ -13,13 +13,13 @@ defs={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
 def calls(n):
     return [ast.unparse(c.func) for c in ast.walk(n) if isinstance(c,ast.Call)]
 NAMES=["Scoutchi","Echo","Sly","Mirage","Bjorn","Hugin","Sentry","Mole"]
-def home(offline=False,skip=False,trouble=None,active=None,vigie_state=False):
+def home(offline=False,skip=False,trouble=None,active=None,vigie_state=False,network_unknown=False):
     """Run the reviewed display function in isolation with inert collaborators.
     Stop for review if a future version introduces unexpected calls or attributes.
     This is a test adapter, not a sandbox for hostile code."""
     fn=ast.parse(ast.unparse(defs["home"])).body[0]
     fn.decorator_list=[]
-    allowed={"connection_state","session.get","redirect","url_for","raton_engine.activity_observation",
+    allowed={"connection_state","connection.get","session.get","redirect","url_for","raton_engine.activity_observation",
       "vigie_monitor.activity_observation","scoutchi_engine.is_active","set","read_handshakes",
       "os.path.join","os.path.exists","bssids.add","load_wardrive","len","str","getattr","render_template",
       "refresh_crashed","_is_local","c['file'].replace","c['bssid'].upper","b.upper"}
@@ -27,7 +27,7 @@ def home(offline=False,skip=False,trouble=None,active=None,vigie_state=False):
     if unknown or any(isinstance(n,(ast.Import,ast.ImportFrom)) or
           isinstance(n,ast.Attribute) and n.attr.startswith("_") for n in ast.walk(fn)):
         raise RuntimeError("Review isolated adapter against new home() implementation")
-    conn=Mock(return_value={"type":None if offline else "ethernet","name":"Offline" if offline else "Ethernet"})
+    conn=Mock(return_value={"type":None if offline or network_unknown else "ethernet","name":"Unknown" if network_unknown else "Offline" if offline else "Ethernet","available":not network_unknown})
     state={"active_mode":active}
     env=dict(request=SimpleNamespace(remote_addr="127.0.0.1"),session={"wifi_setup_skipped":skip},
         connection_state=conn,app_state=state,_is_local=lambda:True,render_template=lambda page,**kw:dict(page=page,**kw),
@@ -47,6 +47,8 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(str(home()[0]["echo_count"]),"0")
     def test_offline_entry(self):
         self.assertEqual(home(offline=True)[0]["page"],"setup_wifi")
+    def test_unavailable_network_does_not_force_onboarding(self):
+        self.assertEqual(home(network_unknown=True)[0]["page"],"home.html")
     def test_offline_skipped(self):
         self.assertEqual(home(offline=True,skip=True)[0]["page"],"home.html")
     def test_one_snapshot_per_render(self):

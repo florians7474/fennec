@@ -1,42 +1,295 @@
-#!/bin/bash
-# Connect the Wi-Fi station interface to a network, via NetworkManager.
-# Usage: fennec-wifi-connect <SSID> <BSSID> [KEY]
-#   KEY empty  -> reuse an existing saved profile (fails if none and the
-#                 network needs a secret).
-#   KEY given  -> connect with that key (creates/updates the profile).
-# Targets the built-in station interface; the USB adapter stays free for
-# monitor mode.
-IFACE="wlan0"
-SSID="$1"
-BSSID="$2"
-KEY="$3"
+#!/usr/bin/python3
+"""Station-only NetworkManager transaction. Credentials arrive on stdin, not argv."""
+import fcntl
+import json
+import os
+import stat
+import re
+import sys
+import time
+import uuid
 
-if [ -z "$SSID" ] || [ -z "$BSSID" ]; then
-    echo "usage: fennec-wifi-connect <SSID> <BSSID> [KEY]" >&2
-    exit 2
-fi
+NM = "org.freedesktop.NetworkManager"
+PROPS = "org.freedesktop.DBus.Properties"
+WIFI = NM + ".Device.Wireless"
+DEVICE = NM + ".Device"
+AP = NM + ".AccessPoint"
+SETTINGS = NM + ".Settings"
+PROFILE = SETTINGS + ".Connection"
+IFACE = "wlan0"
 
-# Drop any existing profile for this exact SSID: a previous failed attempt can
-# leave an incomplete one, which makes connect fail with
-# "key-mgmt property is missing". Matched on the profile's real SSID, so the
-# main network's profile is left untouched.
-while IFS= read -r _name; do
-    [ -z "$_name" ] && continue
-    if [ "$(nmcli -g 802-11-wireless.ssid connection show "$_name" 2>/dev/null)" = "$SSID" ]; then
-        nmcli connection delete "$_name" 2>/dev/null || true
-    fi
-done < <(nmcli -t -f NAME connection show)
 
-# An associated interface stays locked on its current AP's channel and can see
-# neither scan nor join another SSID (even on the same band). Free it first,
-# then rescan all bands so the target SSID is current before connecting.
-nmcli device disconnect "$IFACE" 2>/dev/null || true
-sleep 1
-nmcli device wifi rescan ifname "$IFACE" 2>/dev/null || true
-sleep 4
+class Failed(Exception):
+    pass
 
-if [ -n "$KEY" ]; then
-    exec nmcli device wifi connect "$SSID" password "$KEY" bssid "$BSSID" ifname "$IFACE"
-else
-    exec nmcli device wifi connect "$SSID" bssid "$BSSID" ifname "$IFACE"
-fi
+
+def valid_request(value):
+    if not isinstance(value, dict) or set(value) != {"bssid", "ssid", "key"}:
+        raise Failed()
+    bssid, ssid, key = value["bssid"], value["ssid"], value["key"]
+    if not isinstance(bssid, str) or not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", bssid):
+        raise Failed()
+    if ssid is not None and (not isinstance(ssid, str) or not 1 <= len(ssid.encode("utf-8")) <= 32 or "\0" in ssid):
+        raise Failed()
+    if not isinstance(key, str) or len(key) > 1024 or "\0" in key:
+        raise Failed()
+    return bssid.upper(), ssid, key
+
+
+class NetworkManager:
+    def __init__(self, dbus):
+        self.dbus = dbus
+        self.bus = dbus.SystemBus()
+        self.manager = self.interface("/org/freedesktop/NetworkManager", NM)
+        self.device = self.manager.GetDeviceByIpIface(IFACE, timeout=5)
+        if int(self.get(self.device, DEVICE, "DeviceType")) != 2 or not self.get(self.device, DEVICE, "Managed"):
+            raise Failed()
+
+    def interface(self, path, interface):
+        return self.dbus.Interface(self.bus.get_object(NM, path), interface)
+
+    def get(self, path, interface, name):
+        return self.interface(path, PROPS).Get(interface, name, timeout=5)
+
+    def checkpoint(self):
+        # No deletion of other profiles or devices. The timer restores the
+        # station even if the request/helper disappears before confirmation.
+        return self.manager.CheckpointCreate([self.device], self.dbus.UInt32(100), self.dbus.UInt32(0), timeout=5)
+
+    def rollback(self, checkpoint):
+        result = self.manager.CheckpointRollback(checkpoint, timeout=15)
+        return str(self.device) in result and int(result[str(self.device)]) == 0
+
+    def commit(self, checkpoint):
+        self.manager.CheckpointDestroy(checkpoint, timeout=5)
+
+    def active_ap(self):
+        path = self.get(self.device, WIFI, "ActiveAccessPoint")
+        if str(path) == "/":
+            return None
+        return self.ap(path)
+
+    def ap(self, path):
+        return {"path": path, "bssid": str(self.get(path, AP, "HwAddress")).upper(),
+                "ssid": bytes(self.get(path, AP, "Ssid")),
+                "flags": int(self.get(path, AP, "Flags")),
+                "wpa": int(self.get(path, AP, "WpaFlags")),
+                "rsn": int(self.get(path, AP, "RsnFlags"))}
+
+    def find_ap(self, bssid):
+        for path in self.interface(self.device, WIFI).GetAllAccessPoints(timeout=5):
+            if str(self.get(path, AP, "HwAddress")).upper() == bssid:
+                return self.ap(path)
+        return None
+
+    def scan(self, bssid):
+        wifi = self.interface(self.device, WIFI)
+        try:
+            wifi.RequestScan(self.dbus.Dictionary({}, signature="sv"), timeout=5)
+        except self.dbus.DBusException:
+            # NetworkManager can rate-limit rescans. Cached results are valid
+            # only if the requested AP exists and subsequent activation confirms it.
+            pass
+        for _ in range(5):
+            found = self.find_ap(bssid)
+            if found:
+                return found
+            time.sleep(1)
+        return None
+
+    def profiles(self, ap):
+        candidates = []
+        settings = self.interface("/org/freedesktop/NetworkManager/Settings", SETTINGS)
+        for path in settings.ListConnections(timeout=5):
+            profile = self.interface(path, PROFILE)
+            data = profile.GetSettings(timeout=5)
+            conn = data.get("connection", {})
+            wireless = data.get("802-11-wireless", {})
+            if conn.get("type") != "802-11-wireless" or bytes(wireless.get("ssid", b"")) != ap["ssid"]:
+                continue
+            if conn.get("interface-name") not in (None, "", IFACE) or wireless.get("mode") not in (None, "", "infrastructure"):
+                continue
+            pin = wireless.get("bssid")
+            if pin and bytes(pin).hex(":").upper() != ap["bssid"]:
+                continue
+            candidates.append((bool(pin), int(conn.get("timestamp", 0)), path, data))
+        candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+        return candidates
+
+    def same_secret(self, path, settings, key):
+        if not key:
+            return True
+        security = settings.get("802-11-wireless-security", {})
+        field = "wep-key0" if security.get("key-mgmt") == "none" else "psk"
+        try:
+            actual = self.interface(path, PROFILE).GetSecrets("802-11-wireless-security", timeout=5)
+            return str(actual.get("802-11-wireless-security", {}).get(field, "")) == key
+        except self.dbus.DBusException:
+            return False
+
+    def activate(self, path, ap):
+        return self.manager.ActivateConnection(path, self.device, ap["path"], timeout=8)
+
+    def add(self, ap, key):
+        dbus = self.dbus
+        # A new candidate never overwrites an existing profile. NetworkManager
+        # completes the remaining settings for this selected station/AP.
+        config = {
+            "connection": {"type": "802-11-wireless", "id": ap["ssid"].decode("utf-8"),
+                           "uuid": str(uuid.uuid4()), "interface-name": IFACE,
+                           "autoconnect": dbus.Boolean(False)},
+            "802-11-wireless": {"ssid": dbus.ByteArray(ap["ssid"]), "mode": "infrastructure",
+                                "bssid": dbus.ByteArray(bytes.fromhex(ap["bssid"].replace(":", "")))},
+        }
+        flags = ap["wpa"] | ap["rsn"]
+        if flags & 0x400:  # SAE
+            if not key: raise Failed()
+            config["802-11-wireless-security"] = {"key-mgmt": "sae", "psk": key}
+        elif flags & 0x100:  # PSK
+            if not key: raise Failed()
+            config["802-11-wireless-security"] = {"key-mgmt": "wpa-psk", "psk": key}
+        elif flags & 0x800 and not key:  # OWE
+            config["802-11-wireless-security"] = {"key-mgmt": "owe"}
+        elif flags:
+            # Enterprise profiles are reused when saved; the existing simple
+            # onboarding form has no enterprise identity/certificate fields.
+            raise Failed()
+        elif ap["flags"] & 1:
+            if not key: raise Failed()
+            config["802-11-wireless-security"] = {"key-mgmt": "none", "wep-key0": key,
+                                                   "wep-key-type": dbus.UInt32(1)}
+        elif key:
+            raise Failed()
+        settings = dbus.Dictionary({name: dbus.Dictionary(values, signature="sv")
+                                    for name, values in config.items()}, signature="sa{sv}")
+        path, active, _ = self.manager.AddAndActivateConnection2(
+            settings, self.device, ap["path"], dbus.Dictionary({"persist": "memory"}, signature="sv"), timeout=8)
+        return path, config.get("802-11-wireless-security", {}), active
+
+    def persist(self, candidate, security):
+        profile = self.interface(candidate, PROFILE)
+        settings = profile.GetSettings(timeout=5)
+        settings["connection"]["autoconnect"] = self.dbus.Boolean(True)
+        if security:
+            settings.setdefault("802-11-wireless-security", self.dbus.Dictionary({}, signature="sv")).update(security)
+        profile.Update(settings, timeout=8)
+
+    def delete_candidate(self, candidate):
+        self.interface(candidate, PROFILE).Delete(timeout=5)
+
+    def disconnect(self):
+        self.interface(self.device, DEVICE).Disconnect(timeout=8)
+
+    def confirmed(self, ap, active=None):
+        if active is not None and str(self.get(self.device, DEVICE, "ActiveConnection")) != str(active):
+            return False
+        current = self.active_ap()
+        return (int(self.get(self.device, DEVICE, "State")) == 100 and current is not None
+                and current["bssid"] == ap["bssid"] and current["ssid"] == ap["ssid"])
+
+    def disconnected(self):
+        return self.active_ap() is None and int(self.get(self.device, DEVICE, "State")) == 30
+
+
+def connect(manager, bssid, ssid, key, *, sleep=time.sleep):
+    checkpoint = candidate = active = None
+    try:
+        # Validate selection and profile before a disruptive handover where possible.
+        previous = manager.active_ap()
+        ap = manager.find_ap(bssid) or manager.scan(bssid)
+        if ap is None and previous is None:
+            raise Failed()
+        if ap is not None and ssid is not None and ap["ssid"] != ssid.encode("utf-8"):
+            raise Failed()
+        checkpoint = manager.checkpoint()
+        deadline = time.monotonic() + 70
+        if ap is None:
+            # Some station adapters cannot scan off-channel while associated.
+            # Only attempt that existing fallback under a recovery checkpoint.
+            manager.disconnect()
+            ap = manager.scan(bssid)
+        if ap is None or (ssid is not None and ap["ssid"] != ssid.encode("utf-8")) or not ap["ssid"]:
+            raise Failed()
+        matches = manager.profiles(ap)
+        profile = next((p for _, _, p, data in matches if manager.same_secret(p, data, key)), None)
+        if profile is not None:
+            if not manager.confirmed(ap) or key:
+                active = manager.activate(profile, ap)
+        else:
+            if ssid is None and not key:
+                # The existing Allowed networks path requires a saved profile
+                # or a saved key. First-run onboarding still handles open Wi-Fi.
+                raise Failed()
+            candidate, security, active = manager.add(ap, key)
+        for _ in range(20):
+            if time.monotonic() >= deadline:
+                raise Failed()
+            if manager.confirmed(ap, active):
+                if candidate is not None:
+                    manager.persist(candidate, security)
+                manager.commit(checkpoint)
+                return 0
+            sleep(1)
+        raise Failed()
+    except Exception:
+        if checkpoint is None:
+            return 1
+        try:
+            restored = manager.rollback(checkpoint)
+            if restored and candidate is not None:
+                manager.delete_candidate(candidate)
+            return 2 if restored else 3
+        except Exception:
+            return 3
+
+
+def disconnect(manager, *, sleep=time.sleep):
+    checkpoint = None
+    try:
+        if manager.disconnected():
+            return 0
+        checkpoint = manager.checkpoint()
+        manager.disconnect()
+        for _ in range(8):
+            if manager.disconnected():
+                manager.commit(checkpoint)
+                return 0
+            sleep(1)
+        raise Failed()
+    except Exception:
+        if checkpoint is None:
+            return 1
+        try:
+            return 2 if manager.rollback(checkpoint) else 3
+        except Exception:
+            return 3
+
+
+def main():
+    try:
+        import dbus
+        if sys.argv[1:] == ["--protocol"]:
+            print("fennec-network-v2")
+            return 0
+        fd = os.open("/run/fennec-wifi-connection.lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as lock:
+            metadata = os.fstat(lock.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
+                return 1
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if sys.argv[1:] == ["--disconnect"]:
+                return disconnect(NetworkManager(dbus))
+            if sys.argv[1:]:
+                return 1
+            raw = sys.stdin.read(16385)
+            if len(raw) > 16384:
+                return 1
+            args = valid_request(json.loads(raw))
+            return connect(NetworkManager(dbus), *args)
+    except Exception:
+        # Exceptions can contain configuration details. Never echo them.
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

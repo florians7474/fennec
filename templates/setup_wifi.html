@@ -45,6 +45,13 @@
   .key.wide { max-width:18%; font-size:12px; color:#8b949e; }
   .key.space { max-width:40%; }
   .kact { display:flex; gap:6px; padding:6px; }
+  .net,.btn { min-height:40px; }
+  .list { min-height:0; }
+  .kb { flex:1; min-height:0; overflow-y:auto; }
+  .key { min-height:36px; }
+  #pending { color:#8b949e; font-size:12px; padding:4px 12px; }
+  html[data-portrait] .krow { flex-wrap:wrap; }
+  html[data-portrait] .key { flex:1 0 40px; min-width:40px; }
 </style>
 </head>
 <body>
@@ -59,16 +66,17 @@
     </div>
 
     {% if err %}<div class="err">{{ err }}</div>{% endif %}
-    {% if conn.type %}<div class="ok">Already connected to {{ conn.name }}.</div>{% endif %}
+    {% if conn.type %}<div class="ok">Already connected to {{ conn.name }}.</div>{% elif not (conn.available|default(true)) %}<div class="err">Connection state unavailable.</div>{% endif %}
+    {% if not (scan_available|default(true)) %}<div class="err">Wi-Fi scan unavailable. Tap Rescan to retry.</div>{% elif scan_deferred|default(false) %}<div class="sub">Showing cached networks. Rescan when no activity is running.</div>{% endif %}
 
     <div class="list">
       {% for n in networks %}
-      <button class="net" onclick="pick('{{ n.ssid|e }}','{{ n.bssid|e }}',{{ 'true' if n.secure else 'false' }})">
+      <button class="net" data-ssid="{{ n.ssid }}" data-bssid="{{ n.bssid }}" data-secure="{{ 'true' if n.secure else 'false' }}" onclick="pick(this.dataset.ssid,this.dataset.bssid,this.dataset.secure==='true')">
         <span class="name">{{ n.ssid }}</span>
         <span class="meta">{{ n.signal }}%{% if n.secure %} &#128274;{% endif %}</span>
       </button>
       {% else %}
-      <div class="sub" style="padding:16px 4px">No network found. Tap Rescan.</div>
+      <div class="sub" style="padding:16px 4px">{% if scan_available|default(true) %}No network found. Tap Rescan.{% else %}No verified scan results.{% endif %}</div>
       {% endfor %}
     </div>
 
@@ -80,43 +88,51 @@
 
   <!-- password + on-screen keyboard -->
   <div class="panel" id="panel">
-    <div class="pbar"><span class="for">Network:</span> <b id="pssid"></b></div>
+    <div class="pbar"><span class="for">Network:</span> <b id="pssid"></b><div class="sub">Changing Wi-Fi may disconnect a remote browser.</div></div>
     <div class="pwrow">
-      <input id="pw" type="password" placeholder="Password" readonly>
+      <input id="pw" type="password" placeholder="Password" inputmode="none" autocomplete="off">
       <button class="eye" onclick="toggleEye()">&#128065;</button>
     </div>
     <div class="kact">
-      <button class="btn" onclick="hidePanel()">Cancel</button>
-      <button class="btn primary" onclick="doConnect()">Connect</button>
+      <button class="btn" id="cancelSetup" onclick="hidePanel()">Cancel</button>
+      <button class="btn primary" id="connectSetup" onclick="doConnect()">Connect</button>
     </div>
+    <div id="pending" role="status" hidden>Waiting for NetworkManager…</div>
     <div class="kb" id="kb"></div>
   </div>
 
   <form id="cform" method="post" action="/setup/wifi/connect" style="display:none">
+    <input type="hidden" name="allowed_token" value="{{ allowed_token|default('') }}">
     <input type="hidden" name="ssid" id="fssid">
     <input type="hidden" name="bssid" id="fbssid">
     <input type="hidden" name="key" id="fkey">
   </form>
 
 <script>
-  var selSsid="", selBssid="", shift=false, sym=false;
+  var selSsid="", selBssid="", shift=false, sym=0, selectedSecure=false, submitting=false;
   var pw=document.getElementById("pw");
 
   function pick(ssid,bssid,secure){
-    selSsid=ssid; selBssid=bssid;
-    if(!secure){ submitConnect(ssid,bssid,""); return; }   // open network
+    if(submitting)return;
+    selSsid=ssid; selBssid=bssid; selectedSecure=secure; shift=false; sym=0;
     document.getElementById("pssid").textContent=ssid;
     pw.value=""; pw.type="password";
+    pw.disabled=!secure; pw.placeholder=secure?"Password":"Open network (no password)";
     document.getElementById("panel").classList.add("show");
     render();
   }
-  function hidePanel(){ document.getElementById("panel").classList.remove("show"); }
+  function hidePanel(){ if(submitting)return; pw.value=""; document.getElementById("panel").classList.remove("show"); }
   function toggleEye(){ pw.type = pw.type==="password" ? "text" : "password"; }
   function doConnect(){
-    if(pw.value.length<1){ return; }
+    if(submitting || (selectedSecure && pw.value.length<1)){ return; }
     submitConnect(selSsid,selBssid,pw.value);
   }
   function submitConnect(ssid,bssid,key){
+    if(submitting)return;
+    submitting=true;
+    document.getElementById("cancelSetup").disabled=true;
+    document.getElementById("connectSetup").disabled=true;
+    document.getElementById("pending").hidden=false;
     document.getElementById("fssid").value=ssid;
     document.getElementById("fbssid").value=bssid;
     document.getElementById("fkey").value=key;
@@ -128,10 +144,12 @@
                ["z","x","c","v","b","n","m"]];
   var symbols=[["1","2","3","4","5","6","7","8","9","0"],
                ["@","#","$","%","&","-","_","+","(",")"],
-               [".",",",":",";","!","?","/","*"]];
+               [".",",",":",";","!","?","/","*","="]];
+  var extra=[["~","`","^","[","]","{","}","|","\\"],
+             ["<",">","'","\""],["."]];
   function render(){
     var kb=document.getElementById("kb"); kb.innerHTML="";
-    var rows = sym ? symbols : letters;
+    var rows = sym===2 ? extra : sym===1 ? symbols : letters;
     rows.forEach(function(row,ri){
       var d=document.createElement("div"); d.className="krow";
       if(!sym && ri===2){ d.appendChild(mk(shift?"↑":"⇧","wide",function(){shift=!shift;render();})); }
@@ -144,7 +162,7 @@
       kb.appendChild(d);
     });
     var last=document.createElement("div"); last.className="krow";
-    last.appendChild(mk(sym?"ABC":"?123","wide",function(){sym=!sym;render();}));
+    last.appendChild(mk(sym===2?"ABC":sym===1?"More":"?123","wide",function(){sym=(sym+1)%3;render();}));
     last.appendChild(mk("space","space",function(){type(" ");}));
     kb.appendChild(last);
   }
@@ -154,7 +172,7 @@
     b.addEventListener("click",fn);
     return b;
   }
-  function type(c){ pw.value += c; }
+  function type(c){ if(!submitting && selectedSecure) pw.value += c; }
 </script>
 </body>
 </html>

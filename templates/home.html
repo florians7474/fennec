@@ -520,7 +520,7 @@
       const ico = document.getElementById('conn-ico');
       const name = document.getElementById('conn-name');
       if (badge && ico && name) watch('/connection/state', 8000, data => {
-        const known = data && ['wifi', 'ethernet', null].includes(data.type)
+        const known = data && data.available !== false && ['wifi', 'ethernet', null].includes(data.type)
                       && typeof data.name === 'string';
         badge.classList.toggle('ok', !!(known && data.type));
         name.textContent = known ? (data.name || 'Offline') : 'Unknown';

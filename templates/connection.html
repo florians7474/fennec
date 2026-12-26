@@ -37,6 +37,21 @@
            border-radius:8px; color:#ffa198; font-size:12px; }
     .vide { color:#8b949e; font-size:13px; text-align:center; margin-top:28px; line-height:1.6; }
     .vide a { color:#28c0d4; }
+    .back,.btn { min-height:40px; min-width:40px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+    .list { min-height:0; }
+    .rnom { overflow-wrap:anywhere; }
+    .current-action { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 12px; }
+    .current-action .badge { overflow-wrap:anywhere; }
+    .modal { display:none; position:absolute; inset:0; background:rgba(0,0,0,.7); z-index:10; align-items:center; justify-content:center; }
+    .modal.on { display:flex; }
+    .card { width:330px; max-width:calc(100% - 16px); max-height:calc(100% - 16px); overflow:auto;
+      background:#161b22; color:#e6edf3; border:1px solid #30363d; border-radius:12px; padding:14px; }
+    .card p { font-size:12px; margin:9px 0; color:#c9d1d9; }
+    .actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+    .btn:disabled { opacity:.55; cursor:default; }
+    html[data-portrait] .topbar .title { visibility:visible!important; font-size:14px; }
+    html[data-portrait] .line { flex-wrap:wrap; }
+    html[data-portrait] .info { flex:1 1 130px; }
   </style>
 </head>
 <body>
@@ -47,11 +62,21 @@
 
   <div class="connstate">
     {% if conn and conn.type == 'ethernet' %}Connected via <b>Ethernet</b>{% if current %} &middot; Wi-Fi: {{ current.name }}{% endif %}
-    {% elif current %}Connected to <b>{{ current.name }}</b>
+    {% elif current and conn.type == 'wifi' %}Connected to <b>{{ current.name }}</b>
+    {% elif current %}Wi-Fi association observed; connection unconfirmed
+    {% elif not (conn.available|default(true)) or not ((station|default({})).available|default(true)) %}Connection status unavailable
     {% else %}Not connected{% endif %}
   </div>
 
-  {% if err %}<div class="err">{{ err }}</div>{% endif %}
+  {% if err %}<div class="err" role="status">{{ err }}</div>{% endif %}
+  {% if not (available|default(true)) %}<div class="err">Allowed networks unavailable. Current Wi-Fi can still be managed.</div>{% endif %}
+  {% if not (profiles_available|default(true)) %}<div class="err">Saved Wi-Fi profiles could not be read.</div>{% endif %}
+  {% if not conn.type and not current %}<div class="current-action"><a class="btn go" href="/setup/wifi">Wi-Fi setup</a></div>{% endif %}
+  {% if current or not ((station|default({})).available|default(true)) %}
+    <div class="current-action"><span class="badge">{% if current %}Wi-Fi: {{ current.name }}{% else %}Wi-Fi status unconfirmed{% endif %}</span>
+      <button class="btn stop" type="button" data-action="/connection/stop" data-label="Disconnect Wi-Fi" onclick="confirmChange(this)">Disconnect</button>
+    </div>
+  {% endif %}
 
   <div class="list">
     {% if networks %}
@@ -63,27 +88,52 @@
         </div>
         {% if r.connected %}
           <span class="badge">Connected</span>
-          <a class="btn stop" href="/connection/stop">Disconnect</a>
+          
         {% elif r.connectable %}
-          <a class="btn go" href="/connection/to/{{ r.bssid }}">Connect</a>
+          <button class="btn go" type="button" data-action="/connection/to/{{ r.bssid }}" data-label="Connect to {{ r.name }}" onclick="confirmChange(this)">Connect</button>
         {% else %}
           <span class="nokey">no key</span>
         {% endif %}
       </div>
       {% endfor %}
     {% else %}
-      <div class="vide">No allowed network.<br>First add one in <a href="/whitelist">Allowed networks</a>.</div>
+      <div class="vide">{% if available|default(true) %}No allowed network.<br>First add one in <a href="/whitelist">Allowed networks</a>.{% else %}Saved networks could not be read.{% endif %}</div>
     {% endif %}
   </div>
 
+  <div class="modal" id="confirm">
+    <form class="card" method="post" id="changeForm">
+      <input type="hidden" name="allowed_token" value="{{ allowed_token|default('') }}">
+      <h3 id="changeTitle">Confirm connection change</h3>
+      <p>Changing Wi-Fi may disconnect a remote browser or SSH session. An active application must be stopped explicitly first.</p>
+      <div class="actions">
+        <button type="button" class="btn stop" id="cancelChange" onclick="closeChange()">Cancel</button>
+        <button type="submit" class="btn go" id="confirmChange">Confirm</button>
+      </div>
+      <p id="pending" role="status" hidden>Waiting for NetworkManager…</p>
+    </form>
+  </div>
   <script>
+    function confirmChange(button) {
+      document.getElementById('changeForm').action = button.dataset.action;
+      document.getElementById('changeTitle').textContent = button.dataset.label;
+      document.getElementById('confirm').classList.add('on');
+    }
+    function closeChange(){ document.getElementById('confirm').classList.remove('on'); }
+    document.getElementById('changeForm').addEventListener('submit', function(e){
+      if(this.dataset.pending){e.preventDefault();return;}
+      this.dataset.pending='1';
+      document.getElementById('confirmChange').disabled=true;
+      document.getElementById('cancelChange').disabled=true;
+      document.getElementById('pending').hidden=false;
+    });
     (function(){
       var list = document.querySelector('.list');
       if(!list) return;
       var key = 'scroll:' + location.pathname;
       try { var y = sessionStorage.getItem(key); if (y !== null) list.scrollTop = parseInt(y,10); } catch(e){}
       list.addEventListener('click', function(e){
-        if(!e.target.closest('a')) return;
+        if(!e.target.closest('a,button')) return;
         try { sessionStorage.setItem(key, list.scrollTop); } catch(e){}
       });
     })();

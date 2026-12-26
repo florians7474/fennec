@@ -32,6 +32,9 @@ import sentry_store
 import power_store
 import allowed_store
 import secrets
+import ipaddress
+import pwd
+from activity_safety import OWNER_UNITS
 
 app = Flask(__name__)
 # The kiosk browser caches static assets; restarting Fennec doesn't clear that
@@ -496,6 +499,7 @@ _ACTIVITY_TRANSITIONS = frozenset({
     'scoutchi_toggle', 'mole_toggle', 'mole_crack', 'mole_relay',
     'hugin_msf_scan', 'hugin_msf_connect', 'hugin_msf_disconnect',
     'hugin_run', 'hugin_session_run',
+    'connection_to', 'connection_stop', 'setup_wifi_connect',
 })
 # A remote operation has no locally authoritative stop confirmation. Keep its
 # actions closed under exclusive mode; local analysis and existing views remain.
@@ -712,43 +716,17 @@ def log_echo_health(count, nogps):
         if nogps:
             log_event("echo", "warn", "Echo: " + str(nogps) + " capture(s) without GPS position")
 
-def connection_state():
-    """The Pi's real network connection: ethernet, or the station Wi-Fi (wlan0)
-    with its SSID, or none. Only wlan0 counts as the station — the USB adapter
-    (wlan1) is for monitor and must never drive the header or the manager."""
-    try:
-        r = subprocess.run(
-            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except Exception:
-        return {"type": None, "name": "Offline"}
-    for line in r.stdout.splitlines():
-        fields = line.split(":")
-        if len(fields) >= 3 and fields[1] == "ethernet" and fields[2] == "connected":
-            return {"type": "ethernet", "name": "Ethernet"}
-    ssid, _ = wifi_active()
-    if ssid:
-        return {"type": "wifi", "name": ssid}
-    return {"type": None, "name": "Offline"}
-
-def primary_ip():
-    """The Pi's main LAN IP (first address of `hostname -I`), or None if offline.
-    Used on the setup "done" screen so the user gets the real web and SSH
-    addresses, not an example."""
-    try:
-        r = subprocess.run(["hostname", "-I"],
-                           capture_output=True, text=True, timeout=5)
-    except Exception:
-        return None
-    for tok in r.stdout.split():
-        tok = tok.strip()
-        # Skip IPv6 and loopback; the first IPv4 is the LAN address.
-        if tok and ":" not in tok and not tok.startswith("127."):
-            return tok
-    return None
-
 WIFI_IFACE = "wlan0"  # built-in station interface; USB adapter stays for monitor
+
+
+def _nmcli_read(args, timeout=4):
+    try:
+        r = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, "LC_ALL": "C"})
+        return r.stdout if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
 
 def _nmcli_split(line):
     """Split an nmcli -t line on unescaped ':' (it escapes field ':' as '\\:')."""
@@ -768,66 +746,131 @@ def _nmcli_split(line):
     out.append(cur)
     return out
 
-def wifi_active():
-    """(ssid, bssid) currently associated on the station interface (wlan0) only,
-    else (None, None). The USB adapter (wlan1) is ignored so a profile that grabs
-    it never shows up as the Pi's connection."""
-    try:
-        r = subprocess.run(
-            ["nmcli", "-t", "-f", "ACTIVE,SSID,BSSID,DEVICE", "device", "wifi"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except Exception:
-        return (None, None)
-    for line in r.stdout.splitlines():
+def station_snapshot():
+    raw = _nmcli_read(["-t", "-f", "ACTIVE,SSID,BSSID,DEVICE", "device", "wifi", "list",
+                       "ifname", WIFI_IFACE, "--rescan", "no"], timeout=3)
+    if raw is None:
+        return {"available": False, "ssid": None, "bssid": None}
+    for line in raw.splitlines():
         p = _nmcli_split(line)
         if len(p) >= 4 and p[0] == "yes" and p[3] == WIFI_IFACE:
-            return (p[1] or None, (p[2] or "").upper() or None)
-    return (None, None)
+            try:
+                return {"available": True, "ssid": p[1] or None, "bssid": allowed_store.identifier(p[2])}
+            except ValueError:
+                return {"available": False, "ssid": None, "bssid": None}
+    return {"available": True, "ssid": None, "bssid": None}
+
+
+def connection_state():
+    """Ethernet has display priority; distinguish unknown evidence from offline."""
+    raw = _nmcli_read(["-t", "-f", "DEVICE,TYPE,STATE", "device", "status"], timeout=2)
+    if raw is None:
+        return {"type": None, "name": "Unknown", "available": False}
+    station_status = None
+    for line in raw.splitlines():
+        p = _nmcli_split(line)
+        if len(p) == 3 and p[1] == "ethernet" and p[2] == "connected":
+            return {"type": "ethernet", "name": "Ethernet", "iface": p[0], "available": True}
+        if len(p) == 3 and p[0] == WIFI_IFACE and p[1] == "wifi":
+            station_status = p[2]
+    station = station_snapshot()
+    if (not station["available"] or station_status not in ("connected", "disconnected")
+            or (station_status == "connected" and not station["ssid"])):
+        return {"type": None, "name": "Unknown", "available": False, "station": station}
+    if station["ssid"] and station_status == "connected":
+        return {"type": "wifi", "name": station["ssid"], "iface": WIFI_IFACE,
+                "available": True, "station": station}
+    if station["ssid"]:
+        return {"type": None, "name": "Unknown", "available": False, "station": station}
+    return {"type": None, "name": "Offline", "available": True, "station": station}
+
+
+def primary_ip(conn=None):
+    """Report a validated LAN address on the interface actually selected."""
+    conn = conn if conn is not None else connection_state()
+    iface = conn.get("iface")
+    if not conn.get("type") or not iface:
+        return None
+    raw = _nmcli_read(["-g", "IP4.ADDRESS", "device", "show", iface])
+    if raw is None:
+        return None
+    for line in raw.splitlines():
+        try:
+            ip = ipaddress.ip_interface(line.strip()).ip
+        except ValueError:
+            continue
+        if ip.version == 4 and not (ip.is_loopback or ip.is_unspecified or ip.is_link_local):
+            return str(ip)
+    return None
+
+
+def wifi_active():
+    """Compatibility tuple for existing consumers; no USB station selected."""
+    station = station_snapshot()
+    return station["ssid"], station["bssid"]
+
 
 def known_wifi_profiles():
-    """SSIDs NetworkManager already has a saved Wi-Fi profile for."""
-    ssids = set()
-    try:
-        r = subprocess.run(
-            ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except Exception:
-        return ssids
-    for line in r.stdout.splitlines():
+    """Read real SSIDs and optional BSSID pins, not human profile labels."""
+    raw = _nmcli_read(["-t", "-f", "UUID,TYPE", "connection", "show"])
+    if raw is None:
+        return None
+    profiles = []
+    deadline = time.monotonic() + 6
+    for line in raw.splitlines():
+        if time.monotonic() > deadline:
+            return None
         p = _nmcli_split(line)
-        if len(p) >= 2 and p[1] in ("802-11-wireless", "wifi"):
-            ssids.add(p[0])
-    return ssids
-
-def scan_wifi_simple():
-    """Nearby Wi-Fi networks for first-run onboarding: list of
-    {ssid, bssid, signal, secure}, strongest first, one entry per SSID."""
-    try:
-        r = subprocess.run(
-            ["nmcli", "-t", "-f", "SSID,BSSID,SIGNAL,SECURITY",
-             "device", "wifi", "list", "--rescan", "yes"],
-            capture_output=True, text=True, timeout=25,
-        )
-    except Exception:
-        return []
-    best = {}
-    for line in r.stdout.splitlines():
-        p = _nmcli_split(line)
-        if len(p) < 4:
+        if len(p) != 2 or p[1] not in ("802-11-wireless", "wifi"):
             continue
-        ssid, bssid, signal, security = p[0], p[1], p[2], p[3]
-        if not ssid:                      # hidden network, skip
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", p[0]):
+            continue
+        details = _nmcli_read(["-g", "802-11-wireless.ssid,802-11-wireless.bssid,connection.interface-name",
+                               "connection", "show", "uuid", p[0]], timeout=2)
+        if details is None:
+            return None
+        values = details.splitlines()
+        if len(values) != 3:
+            return None
+        ssid, pin, iface = (_nmcli_split(v)[0] for v in values)
+        # nmcli escapes colons in terse output; profile BSSID is a single value.
+        if iface not in ("", "--", WIFI_IFACE) or not ssid:
+            continue
+        profiles.append({"ssid": ssid, "bssid": pin.upper() if pin not in ("", "--") else None})
+    return profiles
+
+
+def scan_wifi_simple(rescan=True, deduplicate=True):
+    """Only the station interface; unavailable is distinct from a valid empty scan."""
+    raw = _nmcli_read(["-t", "-f", "SSID,BSSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                       "ifname", WIFI_IFACE, "--rescan", "yes" if rescan else "no"],
+                      timeout=20 if rescan else 4)
+    if raw is None:
+        return None
+    best = {}
+    malformed = False
+    for line in raw.splitlines():
+        p = _nmcli_split(line)
+        if len(p) != 4:
+            malformed = True
+            continue
+        ssid, bssid, signal, security = p
+        if not ssid:
             continue
         try:
-            sig = int(signal)
+            bssid = allowed_store.identifier(bssid)
+            sig = max(0, min(100, int(signal)))
         except ValueError:
-            sig = 0
-        if ssid not in best or sig > best[ssid]["signal"]:
-            best[ssid] = {"ssid": ssid, "bssid": bssid, "signal": sig,
-                          "secure": bool(security and security != "--")}
+            malformed = True
+            continue
+        identity = ssid if deduplicate else bssid
+        if identity not in best or sig > best[identity]["signal"]:
+            best[identity] = {"ssid": ssid, "bssid": bssid, "signal": sig,
+                              "secure": bool(security and security != "--")}
+    if raw.strip() and not best and malformed:
+        return None
     return sorted(best.values(), key=lambda n: -n["signal"])
+
 
 def bjorn_wifi_gate():
     """Whether Bjorn may start. Ethernet = implicit authorization (physical act).
@@ -1219,6 +1262,7 @@ def home():
         connection = connection_state()
         if (request.remote_addr in ("127.0.0.1", "::1")
                 and connection["type"] is None
+                and connection.get("available", True)
                 and not session.get("wifi_setup_skipped")):
             return redirect(url_for("setup_wifi"))
         active_mode = app_state["active_mode"]
@@ -2329,122 +2373,169 @@ def tiles_status():
 
 # ---------- Connection ----------
 
+# ---------- Normal station connection management ----------
+
+_NETWORK_MESSAGES = {
+    "connected": "Connection confirmed.",
+    "disconnected": "Wi-Fi disconnected.",
+    "unknown": "Network status unavailable.",
+    "invalid": "Select a valid network.",
+    "unlisted": "Network is no longer in Allowed networks.",
+    "register": "Allowed networks unavailable. The current connection can still be managed.",
+    "busy": "An activity is running or its state is unconfirmed. Stop it explicitly before changing Wi-Fi.",
+    "failed": "Connection change not confirmed. No existing profile was intentionally removed.",
+    "restored": "Connection change failed. NetworkManager restored its previous configuration.",
+    "uncertain": "Connection change or restoration not confirmed. Check the local screen.",
+    "helper": "Network helper requires an update. No connection change was attempted.",
+}
+
+
+def _network_idle():
+    states = _activity_states()
+    return not _activity_transition.has_pending and all(states.get(owner) == "idle" for owner in OWNER_UNITS)
+
+
+def _network_redirect(page, code):
+    return redirect(url_for(page, notice=code), code=303)
+
+
+def _network_helper(bssid=None, ssid=None, key=""):
+    """Never place a key in argv, URLs, diagnostic output or logs."""
+    helper = "/usr/local/bin/fennec-wifi-connect"
+    try:
+        protocol = subprocess.run(["sudo", "-n", helper, "--protocol"],
+                                  capture_output=True, text=True, timeout=5)
+        if protocol.returncode != 0 or protocol.stdout.strip() != "fennec-network-v2":
+            return "helper"
+        if bssid is None:
+            args = ["sudo", "-n", "/usr/local/bin/fennec-wifi-disconnect"]
+            payload = ""
+        else:
+            args = ["sudo", "-n", helper]
+            payload = json.dumps({"bssid": bssid, "ssid": ssid, "key": key}, ensure_ascii=False)
+        r = subprocess.run(args, input=payload, capture_output=True, text=True, timeout=115)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "uncertain"
+    if r.returncode == 0:
+        return "disconnected" if bssid is None else "connected"
+    return {1: "failed", 2: "restored", 3: "uncertain"}.get(r.returncode, "uncertain")
+
+
 @app.route("/connection")
 def connection():
-    networks = load_whitelist()
-    ssid_act, bssid_act = wifi_active()
-    known = known_wifi_profiles()
-    current = None
-    for r in networks:
-        # Connectable if we hold a key, or the Pi already knows this network.
-        r["connectable"] = bool(r.get("key")) or (r.get("name") in known)
-        # Match the live Wi-Fi by SSID: a multi-band network answers on several
-        # BSSIDs, so the associated BSSID may differ from the whitelisted one.
-        r["connected"] = bool(ssid_act) and r.get("name") == ssid_act
-        if r["connected"]:
-            current = r
-    if ssid_act and not current:
-        current = {"name": ssid_act, "bssid": bssid_act, "connected": True}
-    # Order: the connected network first, then the ones you can connect to, then
-    # the rest; alphabetical within each group.
-    networks.sort(key=lambda r: (
-        0 if r.get("connected") else (1 if r.get("connectable") else 2),
-        (r.get("name") or "").lower()))
-    return render_template("connection.html", networks=networks, current=current,
-                           conn=connection_state(), err=request.args.get("err"))
+    conn = connection_state()
+    station = conn.get("station") or station_snapshot()
+    ssid_act, bssid_act = station["ssid"], station["bssid"]
+    profiles = known_wifi_profiles()
+    nearby = scan_wifi_simple(rescan=False, deduplicate=False)
+    observed = {n["bssid"]: n["ssid"] for n in nearby or []}
+    try:
+        saved = load_whitelist()
+        available = True
+    except allowed_store.Unavailable:
+        saved = []
+        available = False
+    networks = []
+    for row in saved:
+        bssid = row["bssid"]
+        ssid = observed.get(bssid) or row.get("ssid") or row.get("name")
+        connected = bool(conn.get("available", True) and station["available"] and bssid_act and bssid_act == bssid)
+        known = any((p["bssid"] == bssid or (not p["bssid"] and p["ssid"] == ssid))
+                    for p in profiles or [])
+        networks.append({"name": row.get("name") or ssid or bssid, "bssid": bssid,
+                         "ssid": ssid, "connected": connected,
+                         "connectable": bool(row.get("key")) or known})
+    current = {"name": ssid_act, "bssid": bssid_act} if ssid_act else None
+    networks.sort(key=lambda r: (0 if r["connected"] else 1 if r["connectable"] else 2,
+                                 r["name"].lower()))
+    return render_template("connection.html", networks=networks, current=current, conn=conn,
+                           station=station, available=available, profiles_available=profiles is not None,
+                           err=_NETWORK_MESSAGES.get(request.args.get("notice")),
+                           allowed_token=_allowed_token())
 
-@app.route("/connection/to/<bssid>")
+
+@app.route("/connection/to/<bssid>", methods=["POST"])
 def connection_to(bssid):
-    target = next((r for r in load_whitelist() if r["bssid"].upper() == bssid.upper()), None)
+    _check_allowed_token()
+    if not _network_idle():
+        return _network_redirect("connection", "busy")
+    try:
+        ident = allowed_store.identifier(bssid)
+        target = next((r for r in load_whitelist() if r["bssid"] == ident), None)
+    except ValueError:
+        return _network_redirect("connection", "invalid")
+    except allowed_store.Unavailable:
+        return _network_redirect("connection", "register")
     if not target:
-        return redirect(url_for("connection", err="Unknown network"))
-    key = target.get("key", "")
-    if not key and target.get("name") not in known_wifi_profiles():
-        return redirect(url_for("connection",
-            err="No key for this network. Add it in Allowed networks, or crack it with Sly."))
-    try:
-        r = subprocess.run(
-            ["sudo", "-n", "/usr/local/bin/fennec-wifi-connect",
-             target.get("name", ""), target["bssid"], key],
-            capture_output=True, text=True, timeout=45,
-        )
-    except Exception:
-        return redirect(url_for("connection", err="Connection command failed"))
-    if r.returncode != 0:
-        lines = (r.stderr or r.stdout or "").strip().splitlines()
-        msg = lines[-1].strip() if lines else "Connection failed"
-        return redirect(url_for("connection", err=msg[:120]))
-    return redirect(url_for("connection"))
+        return _network_redirect("connection", "unlisted")
+    # The helper resolves the selected BSSID to the actual station SSID. A
+    # user-assigned display label never determines which network is joined.
+    return _network_redirect("connection", _network_helper(ident, None, target.get("key") or ""))
 
-@app.route("/connection/stop")
+
+@app.route("/connection/stop", methods=["POST"])
 def connection_stop():
-    try:
-        subprocess.run(["sudo", "-n", "/usr/local/bin/fennec-wifi-disconnect"],
-                       capture_output=True, text=True, timeout=20)
-    except Exception:
-        pass
-    return redirect(url_for("connection"))
+    _check_allowed_token()
+    if not _network_idle():
+        return _network_redirect("connection", "busy")
+    return _network_redirect("connection", _network_helper())
+
 
 @app.route("/connection/state")
 def connection_state_json():
-    """Live connection for the header badge (polled by the kiosk home page)."""
     return jsonify(connection_state())
+
 
 # ---------- First-run Wi-Fi onboarding ----------
 
 @app.route("/setup/wifi")
 def setup_wifi():
-    """Join any nearby Wi-Fi from the touchscreen (first-run onboarding)."""
-    return render_template("setup_wifi.html",
-                           networks=scan_wifi_simple(),
-                           conn=connection_state(),
-                           err=request.args.get("err"))
+    # A fresh station scan may interrupt the radio. Share the existing
+    # transition lock, but fall back to cached observations when busy.
+    rescan = False
+    if _activity_transition.acquire():
+        try:
+            rescan = _network_idle() and not request.args.get("notice")
+            networks = scan_wifi_simple(rescan=rescan)
+        finally:
+            _activity_transition.release()
+    else:
+        networks = scan_wifi_simple(rescan=False)
+    return render_template("setup_wifi.html", networks=networks or [],
+                           scan_available=networks is not None, scan_deferred=not rescan,
+                           conn=connection_state(), err=_NETWORK_MESSAGES.get(request.args.get("notice")),
+                           allowed_token=_allowed_token())
+
 
 @app.route("/setup/wifi/connect", methods=["POST"])
 def setup_wifi_connect():
-    ssid = request.form.get("ssid", "").strip()
-    bssid = request.form.get("bssid", "").strip()
+    _check_allowed_token()
+    if not _network_idle():
+        return _network_redirect("setup_wifi", "busy")
+    ssid = request.form.get("ssid", "")
     key = request.form.get("key", "")
-    if not ssid or not bssid:
-        return redirect(url_for("setup_wifi", err="Pick a network first"))
     try:
-        r = subprocess.run(
-            ["sudo", "-n", "/usr/local/bin/fennec-wifi-connect", ssid, bssid, key],
-            capture_output=True, text=True, timeout=45,
-        )
-    except Exception:
-        r = None
-    # Do not trust nmcli's exit code: after the disconnect + rescan it very often
-    # reports a non-zero "activation timed out" while NetworkManager keeps
-    # retrying and actually associates a second or two later. So verify the real
-    # link state instead — poll wlan0 briefly and treat an actual association as
-    # success. A clean connect reports immediately, so the normal case adds no
-    # delay; only a slow/flaky join waits here.
-    connected = False
-    for _ in range(10):
-        act_ssid, _act_bssid = wifi_active()
-        if act_ssid == ssid or connection_state()["type"] == "wifi":
-            connected = True
-            break
-        time.sleep(1.5)
-    if not connected:
-        if r is None:
-            msg = "Connection command failed"
-        else:
-            lines = (r.stderr or r.stdout or "").strip().splitlines()
-            msg = lines[-1].strip() if lines else "Connection failed"
-        return redirect(url_for("setup_wifi", err=msg[:120]))
+        bssid = allowed_store.identifier(request.form.get("bssid"))
+        if not 1 <= len(ssid.encode("utf-8")) <= 32 or "\0" in ssid or len(key) > 1024 or "\0" in key:
+            raise ValueError()
+    except ValueError:
+        return _network_redirect("setup_wifi", "invalid")
+    outcome = _network_helper(bssid, ssid, key)
+    if outcome != "connected":
+        return _network_redirect("setup_wifi", outcome)
     session.pop("wifi_setup_skipped", None)
-    return redirect(url_for("setup_done"))
+    return redirect(url_for("setup_done"), code=303)
+
 
 @app.route("/setup/done")
 def setup_done():
-    """Shown right after the first-run Wi-Fi connect: the real web and SSH
-    addresses so the user can reach the device from another machine."""
-    ip = primary_ip()
-    return render_template("setup_done.html",
-                           conn=connection_state(),
-                           ip=ip)
+    conn = connection_state()
+    try:
+        user = pwd.getpwuid(os.geteuid()).pw_name
+    except (KeyError, OSError):
+        user = "your-user"
+    return render_template("setup_done.html", conn=conn, ip=primary_ip(conn), user=user)
+
 
 @app.route("/setup/wifi/skip")
 def setup_wifi_skip():
