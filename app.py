@@ -2699,19 +2699,59 @@ def mole():
     return render_template("mole.html", snap=mole_engine.snapshot(),
                            conn=connection_state(), err=request.args.get("err"))
 
+def _mole_stop_confirmed(kind, stop_action):
+    if not has_request_context() or not getattr(g, "activity_transition_held", False):
+        return False
+    if stop_action() is not True or mole_engine.activity_observation().get(kind) != "idle":
+        log_event("mole", "warn", "Mole stop not confirmed")
+        return False
+    log_event("mole", "info", "Mole " + kind + " stopped")
+    return True
+
+
+def _mole_request_check(kind, stop, peer):
+    intent = request.args.get("intent")
+    state = mole_engine.activity_observation()
+    if intent == "stop":
+        # Explicit stop never falls through to a start, including stale pages.
+        if state.get(kind) == "idle":
+            return redirect(url_for("mole"))
+        ok = _mole_stop_confirmed(kind, stop)
+        return redirect(url_for("mole", err=None if ok else "stop"))
+    if (intent != "start" or state.get(kind) != "idle" or
+            state.get("worker", {}).get("running") is not False or
+            state.get(peer) not in ("idle", "busy")):
+        return redirect(url_for("mole", err="state"))
+    return None
+
+
+def _mole_peer_check(kind, peer, peer_stop):
+    state = mole_engine.activity_observation()
+    if (state.get(kind) != "idle" or state.get(peer) not in ("idle", "busy") or
+            state.get("worker", {}).get("running") is not False):
+        return redirect(url_for("mole", err="state"))
+    # The existing peer stop is allowed; its result must be acknowledged.
+    if state.get(peer) == "busy":
+        if not _mole_stop_confirmed(peer, peer_stop):
+            return redirect(url_for("mole", err="stop"))
+    state = mole_engine.activity_observation()
+    if (state.get(kind) != "idle" or state.get(peer) != "idle" or
+            state.get("worker", {}).get("running") is not False):
+        return redirect(url_for("mole", err="state"))
+    return None
+
+
 @app.route("/mole/toggle")
 def mole_toggle():
-    if mole_engine.is_active():
-        mole_engine.stop()
-        log_event("mole", "info", "Mole stopped")
-        return redirect(url_for("mole"))
-    # A drop box is a wired implant: Ethernet is the physical authorization.
+    refused = _mole_request_check("capture", mole_engine.stop, "relay")
+    if refused is not None:
+        return refused
     conn = connection_state()
     if conn["type"] != "ethernet":
         return redirect(url_for("mole", err="eth"))
-    # Capture and relay bind the same ports; Sentry holds port 53. Stop them first.
-    if mole_engine.is_relay_active():
-        mole_engine.stop_relay()
+    refused = _mole_peer_check("capture", "relay", mole_engine.stop_relay)
+    if refused is not None:
+        return refused
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
     _require_activity_idle("mole")
@@ -2727,22 +2767,24 @@ def mole_state():
 
 @app.route("/mole/crack")
 def mole_crack():
+    state = mole_engine.activity_observation()
+    if (state.get("capture") != "idle" or state.get("relay") != "idle" or
+            state.get("worker", {}).get("running") is not False):
+        return jsonify({"started": False}), 409
     _require_activity_idle("mole")
     return jsonify({"started": mole_engine.crack()})
 
 @app.route("/mole/relay")
 def mole_relay():
-    if mole_engine.is_relay_active():
-        mole_engine.stop_relay()
-        log_event("mole", "info", "Mole relay stopped")
-        return redirect(url_for("mole"))
-    # Active relay is aggressive and wired: Ethernet is the authorization.
+    refused = _mole_request_check("relay", mole_engine.stop_relay, "capture")
+    if refused is not None:
+        return refused
     conn = connection_state()
     if conn["type"] != "ethernet":
         return redirect(url_for("mole", err="eth"))
-    # Relay and capture bind the same ports; stop capture and Sentry's DNS first.
-    if mole_engine.is_active():
-        mole_engine.stop()
+    refused = _mole_peer_check("relay", "capture", mole_engine.stop)
+    if refused is not None:
+        return refused
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
     _require_activity_idle("mole")

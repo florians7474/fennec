@@ -28,7 +28,9 @@ MOCK="""(()=>{
    if(mode==='bad')return new Response('broken',{status:503});
    if(mode==='badJSON')return new Response(JSON.stringify({active:true,connected:true}),{status:503});
    if(channel==='connection')return new Response(JSON.stringify({name:'LAB-LOCAL',type:'wifi'}));
-   const on=mode==='busy';return new Response(JSON.stringify({active:on,connected:on}))
+   const on=mode==='busy';
+   if(String(url)==='/mole/state')return new Response(JSON.stringify({active:on,activity:window.moleMode||(on?'capture':'idle')}));
+   return new Response(JSON.stringify({active:on,connected:on}))
  };
  window.sessionStorage.setItem('fennec_booted','1');
 })();"""
@@ -116,6 +118,12 @@ class Display(unittest.TestCase):
         for event in ('pointerdown','pointercancel'):self.p.locator('#lockhold').dispatch_event(event)
         self.p.wait_for_timeout(1350)
         self.assertTrue(self.p.locator('#lockscr').is_visible())
+    def test_mole_badge_all_states(self):
+        for state,label,on in [('idle','drop box',False),('capture','capture busy',True),('relay','relay busy',True),('worker','task active',True),('conflict','Conflict',True),('unknown','Unknown',False)]:
+            with self.subTest(state=state):
+                self.p.evaluate('s=>window.moleMode=s',state);self.refresh('idle')
+                self.assertEqual(self.p.locator('#mole-state').inner_text(),label)
+                self.assertEqual('on' in self.p.locator('#mole-tile').get_attribute('class').split(),on)
     def test_home_passive(self):
         self.refresh('idle');self.assertTrue(all(m=='GET' for _,m in self.p.evaluate('queries')))
     def test_echo_label_without_peer(self):

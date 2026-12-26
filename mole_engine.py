@@ -16,6 +16,7 @@ import glob
 import time
 import subprocess
 import threading
+from activity_safety import read_unit_states, IDLE, BUSY, UNKNOWN
 
 LOOT = "/tmp/fennec-mole"
 HASHES_FILE = os.path.join(LOOT, "hashes.txt")
@@ -61,15 +62,22 @@ def _systemctl(action, service):
         return False
 
 
+def activity_observation():
+    """One read-only observation; partial or uncertain evidence never means idle."""
+    units = (SERVICE + ".service", RELAY_SERVICE + ".service")
+    states = read_unit_states(units)
+    with _lock:
+        worker = dict(crack_state)
+    return {"capture": states.get(units[0], UNKNOWN),
+            "relay": states.get(units[1], UNKNOWN), "worker": worker}
+
+
+def _observed_flag(state):
+    return True if state == BUSY else False if state == IDLE else None
+
+
 def is_active():
-    try:
-        r = subprocess.run(
-            ["systemctl", "is-active", SERVICE],
-            capture_output=True, text=True, timeout=10,
-        )
-        return r.stdout.strip() == "active"
-    except Exception:
-        return False
+    return _observed_flag(activity_observation()["capture"])
 
 
 def start():
@@ -122,32 +130,50 @@ def _accounts():
     return list(seen.values())
 
 
-def _cracked():
+def _cracked(warnings=None):
     """Map 'user' (lowercase) -> recovered password, from the last John pass."""
-    data = _read_json(CRACKED_FILE, {})
-    return {k.lower(): v for k, v in data.items()} if isinstance(data, dict) else {}
+    data = _read_json(CRACKED_FILE, None)
+    if not isinstance(data, dict):
+        if warnings is not None:
+            warnings.append("Result report unavailable")
+        return {}
+    return {k.lower(): v for k, v in data.items()}
 
 
-def _verdict(accounts, cracked):
-    """One-line verdict, mirroring Sly's robustness score but for the LAN."""
+def _verdict(accounts, cracked, activity):
+    """Report observations, not a conclusion about the entire network."""
+    if activity is None:
+        return {"level": "warning", "label": "State unavailable", "detail": "Activity not confirmed"}
     if any(a["user"].lower() in cracked for a in accounts):
-        return {"level": "critical", "label": "Network: wide open",
-                "detail": "a captured account has a weak password"}
+        return {"level": "warning", "label": "Review required", "detail": "Limited observations; not a network-wide assessment"}
     if accounts:
-        return {"level": "warning", "label": "Credentials captured",
-                "detail": "hashes caught, not cracked yet"}
-    if is_active():
-        return {"level": "idle", "label": "Listening",
-                "detail": "no credentials captured yet"}
-    return {"level": "idle", "label": "Idle", "detail": "not running"}
+        return {"level": "warning", "label": "Results available", "detail": "Observations are not proof of security"}
+    return {"level": "idle", "label": "Activity observed" if activity else "Idle",
+            "detail": "No confirmed result to display"}
 
 
 def snapshot():
     """JSON-able report for the Mole screen."""
     accounts = _accounts()
-    cracked = _cracked()
-    hosts = _read_json(HOSTS_FILE, [])
-    meta = _read_json(META_FILE, {})
+    warnings = []
+    cracked = _cracked(warnings)
+    hosts = _read_json(HOSTS_FILE, None)
+    meta = _read_json(META_FILE, None)
+    if not isinstance(meta, dict):
+        warnings.append("Metadata unavailable")
+        meta = {}
+    if not isinstance(hosts, list) or not all(isinstance(h, dict) for h in hosts):
+        warnings.append("Host report unavailable")
+        hosts = None
+    observation = activity_observation()
+    active = _observed_flag(observation["capture"])
+    relay_active = _observed_flag(observation["relay"])
+    worker = observation["worker"]
+    flags = (active, relay_active, worker.get("running"))
+    busy_count = sum(v is True for v in flags)
+    activity = ("conflict" if busy_count > 1 else "unknown" if any(v is None for v in flags)
+                else "capture" if active else "relay" if relay_active
+                else "worker" if worker.get("running") else "idle")
 
     out_accounts = []
     for a in accounts:
@@ -169,25 +195,27 @@ def snapshot():
     domain = max(counts, key=counts.get) if counts else None
 
     return {
-        "active": is_active(),
+        "active": active,
+        "activity": activity,
+        "report_warnings": warnings,
         "iface": meta.get("iface"),
         "subnet": meta.get("subnet"),
         "domain": domain,
         "accounts": out_accounts,
         "passwords": sum(1 for a in out_accounts if a["cracked"]),
         "hosts": hosts if isinstance(hosts, list) else [],
-        "host_count": len(hosts) if isinstance(hosts, list) else 0,
-        "verdict": _verdict(accounts, cracked),
-        "cracking": crack_state["running"],
+        "host_count": len(hosts) if hosts is not None else None,
+        "verdict": _verdict(accounts, cracked, None if activity in ("unknown", "conflict") else activity != "idle"),
+        "cracking": worker["running"],
         "crack": {
-            "running": crack_state["running"],
-            "done": crack_state["done"],
-            "found": crack_state["found"],
-            "started": crack_state["started"],
+            "running": worker["running"],
+            "done": worker["done"],
+            "found": worker["found"],
+            "started": worker["started"],
             "max": CRACK_MAX_SECONDS,
-            "error": crack_state["error"],
+            "error": worker["error"],
         },
-        "relay": relay_snapshot(),
+        "relay": relay_snapshot(relay_active),
     }
 
 
@@ -235,7 +263,7 @@ def _crack_worker(hash_lines):
 def crack():
     """Kick one offline John pass over the captured hashes (non-blocking)."""
     with _lock:
-        if crack_state["running"]:
+        if crack_state["running"] is not False:
             return False
         lines = _hash_lines()
         if not lines:
@@ -245,19 +273,22 @@ def crack():
         crack_state["found"] = 0
         crack_state["error"] = None
         crack_state["started"] = int(time.time())
-    threading.Thread(target=_crack_worker, args=(lines,), daemon=True).start()
+    try:
+        threading.Thread(target=_crack_worker, args=(lines,), daemon=True).start()
+    except Exception:
+        # Do not retry or claim idle if thread initiation was not confirmed.
+        with _lock:
+            if crack_state["running"] is True:
+                crack_state["running"] = None
+                crack_state["error"] = "Worker start not confirmed"
+        return False
     return True
 
 
 # ---------- Active relay (phase 2) ----------
 
 def is_relay_active():
-    try:
-        r = subprocess.run(["systemctl", "is-active", RELAY_SERVICE],
-                           capture_output=True, text=True, timeout=10)
-        return r.stdout.strip() == "active"
-    except Exception:
-        return False
+    return _observed_flag(activity_observation()["relay"])
 
 
 def start_relay():
@@ -278,7 +309,7 @@ def _targets():
     return out
 
 
-def relay_snapshot():
+def relay_snapshot(active):
     """State of the active relay: targets found and loot produced so far."""
     targets = _targets()
     # Loot artifacts ntlmrelayx writes (relayed hashes, SAM/domain dumps), ignoring
@@ -297,7 +328,7 @@ def relay_snapshot():
     except OSError:
         pass
     return {
-        "active": is_relay_active(),
+        "active": active,
         "targets": len(targets),
         "smb_targets": sum(1 for t in targets if not t.startswith("ldaps://")),
         "dc_targets": sum(1 for t in targets if t.startswith("ldaps://")),

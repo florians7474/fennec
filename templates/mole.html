@@ -19,6 +19,8 @@
     .pill { font-size:11px; font-weight:500; border-radius:20px; padding:3px 10px; }
     .pill.cap { background:#7BD88F; color:#13261a; }
     .pill.rel { background:#e5534b; color:#2a0b0b; }
+    .pill.uncertain { background:#5a3715; color:#ffd28a; }
+    .mode[aria-disabled="true"] { opacity:.5; pointer-events:none; }
     .pill.idle { background:#21262d; color:#8b949e; }
 
     .modes { flex:0 0 auto; display:flex; gap:8px; padding:8px 12px 0; }
@@ -84,12 +86,12 @@
     <a class="back" href="/">&larr;</a>
     <img class="tete" src="/static/mole.png" alt="">
     <div class="title">Mole</div>
-    <span class="pill idle" id="status">Idle</span>
+    <span class="pill idle" id="status">Unknown</span>
   </div>
 
   <div class="modes">
-    <a class="mode cap" id="m-cap" href="/mole/toggle">Capture</a>
-    <a class="mode rel" id="m-rel" href="/mole/relay">Relay</a>
+    <a class="mode cap" id="m-cap" aria-disabled="true">Capture</a>
+    <a class="mode rel" id="m-rel" aria-disabled="true">Relay</a>
   </div>
 
   <div class="helper" id="helper">…</div>
@@ -98,6 +100,10 @@
   <div class="warn">Plug in an Ethernet cable first — Mole is a wired drop box.</div>
   {% elif err == 'start' %}
   <div class="warn">Could not start — check the install.</div>
+  {% elif err == 'stop' %}
+  <div class="warn">Stop not confirmed — check the journal.</div>
+  {% elif err == 'state' %}
+  <div class="warn">Activity not confirmed idle — request blocked.</div>
   {% endif %}
 
   <div class="body" id="body"></div>
@@ -105,20 +111,42 @@
   <script>
     function esc(s){ var d=document.createElement('div'); d.textContent=s==null?'':s; return d.innerHTML; }
 
+    function setMode(id, url, label, active, available){
+      var el=document.getElementById(id);
+      el.className='mode '+(id==='m-cap'?'cap':'rel')+(active===true?' on':'');
+      el.textContent=active===true?'Stop '+label:label;
+      if(active===true || (active===false && available)){
+        el.href=url+'?intent='+(active===true?'stop':'start');
+        el.removeAttribute('aria-disabled');
+      } else {
+        el.removeAttribute('href'); el.setAttribute('aria-disabled','true');
+      }
+    }
     function header(s){
-      var r = s.relay || {}, st = document.getElementById('status');
-      if(s.active){ st.className='pill cap'; st.textContent='Capturing'; }
-      else if(r.active){ st.className='pill rel'; st.textContent='Relaying'; }
-      else { st.className='pill idle'; st.textContent='Idle'; }
-
-      document.getElementById('m-cap').className = 'mode cap' + (s.active?' on':'');
-      document.getElementById('m-rel').className = 'mode rel' + (r.active?' on':'');
-
-      var h = document.getElementById('helper'), t;
-      if(s.active) t = (s.accounts&&s.accounts.length) ? 'Captured — crack the weak ones, or switch to Relay.' : 'Listening — trigger a login on a target to capture it.';
-      else if(r.active) t = (r.relayed) ? 'Relaying — loot captured below.' : 'Relaying — waiting for a host to authenticate…';
-      else t = 'Plug into a network, then choose Capture or Relay.';
-      h.textContent = t;
+      var r=s.relay||{}, st=document.getElementById('status');
+      var labels={capture:'Capture busy',relay:'Relay busy',worker:'Task active',idle:'Idle',unknown:'Unknown',conflict:'Conflict'};
+      var state=labels[s.activity]?s.activity:'unknown';
+      st.className='pill '+(state==='capture'?'cap':state==='relay'?'rel':state==='idle'?'idle':'uncertain');
+      st.textContent=labels[state];
+      var canSwitch=state==='idle'||state==='capture'||state==='relay';
+      setMode('m-cap','/mole/toggle','Capture',s.active,canSwitch);
+      setMode('m-rel','/mole/relay','Relay',r.active,canSwitch);
+      document.getElementById('helper').textContent=state==='conflict'?'Conflicting activities — stop and verify.':state==='unknown'?'Activity not confirmed.':state==='worker'?'Background task active.':state==='idle'?'Choose a mode when ready.':'Activity observed (may be transitioning).';
+    }
+    function unavailable(){
+      header({activity:'unknown'});
+      document.getElementById('helper').textContent='Update unavailable — previous results are not current.';
+      var cb=document.getElementById('crackbtn'); if(cb) cb.disabled=true;
+    }
+    function valid(s){
+      if(!s || !Array.isArray(s.accounts) || !Array.isArray(s.hosts) || !s.relay || !s.crack ||
+        !Array.isArray(s.report_warnings) || !s.accounts.every(a=>a&&typeof a==='object') ||
+        !s.hosts.every(h=>h&&typeof h==='object'))return false;
+      var flags=[s.active,s.relay.active,s.crack.running];
+      if(!flags.every(v=>v===true||v===false||v===null))return false;
+      var state=flags.filter(v=>v===true).length>1?'conflict':flags.includes(null)?'unknown':
+        flags[0]?'capture':flags[1]?'relay':flags[2]?'worker':'idle';
+      return state===s.activity;
     }
 
     function render(s){
@@ -126,25 +154,26 @@
       var r = s.relay || {}, c = s.crack || {}, html='';
 
       var v = s.verdict || {};
-      html += '<div class="verdict '+(v.level||'idle')+'"><div class="vlabel">'+esc(v.label)+
+      s.report_warnings.forEach(function(w){html += '<div class="crackbar err">'+esc(w)+'</div>';});
+      html += '<div class="verdict '+(['idle','warning','critical'].includes(v.level)?v.level:'idle')+'"><div class="vlabel">'+esc(v.label)+
               '</div><div class="vdetail">'+esc(v.detail)+'</div></div>';
 
       if(r.active){
         html += '<div class="section-label">Targets</div>';
         html += '<div class="row"><span class="k">In range</span><span class="v">'+
-                (r.smb_targets||0)+' SMB · '+(r.dc_targets||0)+' DC</span></div>';
+                (r.smb_targets||'—')+' SMB · '+(r.dc_targets||'—')+' DC</span></div>';
         var loot = (r.loot||[]).concat(r.dumps||[]);
         if(loot.length){ html += '<div class="section-label">Loot</div>';
           loot.forEach(function(f){ html += '<div class="host">'+esc(f)+'</div>'; }); }
-        else { html += '<div class="empty">Waiting for a host to authenticate…</div>'; }
+        else { html += '<div class="empty">No confirmed result to display</div>'; }
         document.getElementById('body').innerHTML = html;
         return;
       }
 
       // Capture view
       var hasAccts = s.accounts && s.accounts.length;
-      if(!hasAccts && !s.active){
-        html += '<div class="empty">Choose Capture to listen on the network,<br>or Relay to attack it.</div>';
+      if(!hasAccts && !s.active && s.activity === 'idle' && !c.error){
+        html += '<div class="empty">No confirmed result to display.</div>';
         document.getElementById('body').innerHTML = html;
         return;
       }
@@ -154,15 +183,15 @@
         s.accounts.forEach(function(a){
           var who = esc((a.domain?a.domain+'\\':'')+a.user);
           if(a.cracked) html += '<div class="acct cracked"><span class="who">'+who+'</span><span class="tag">'+esc(a.password)+'</span></div>';
-          else if(c.done) html += '<div class="acct robust"><span class="who">'+who+'</span><span class="tag">robust</span></div>';
+          else if(c.done) html += '<div class="acct robust"><span class="who">'+who+'</span><span class="tag">not established</span></div>';
           else html += '<div class="acct pending"><span class="who">'+who+'</span><span class="tag">not cracked yet</span></div>';
         });
       }
 
       html += '<div class="section-label">Network</div>';
       html += '<div class="row"><span class="k">Domain</span><span class="v"><span class="dom">'+esc(s.domain||'—')+'</span></span></div>';
-      html += '<div class="row"><span class="k">Passwords recovered</span><span class="v">'+(s.passwords||0)+'</span></div>';
-      html += '<div class="row"><span class="k">Machines found</span><span class="v">'+(s.host_count||0)+'</span></div>';
+      html += '<div class="row"><span class="k">Passwords recovered</span><span class="v">'+(s.report_warnings.includes('Result report unavailable')?'—':(s.passwords||0))+'</span></div>';
+      html += '<div class="row"><span class="k">Machines found</span><span class="v">'+(s.host_count==null?'—':s.host_count)+'</span></div>';
       if(s.hosts && s.hosts.length){ html += '<div class="section-label">Hosts</div>';
         s.hosts.slice(0,12).forEach(function(h){ html += '<div class="host">'+esc(h.ip)+(h.vendor?' · '+esc(h.vendor):'')+'</div>'; }); }
 
@@ -171,18 +200,32 @@
         html += '<div class="crackbar run">Cracking in progress… '+left+'s left</div>'; }
       else if(c.error==='needs John jumbo'){ html += '<div class="crackbar err">Cracking unavailable — John jumbo not installed</div>'; }
       else if(c.error){ html += '<div class="crackbar err">Crack error: '+esc(c.error)+'</div>'; }
-      else if(c.done && (s.passwords||0)===0){ html += '<div class="crackbar ok">Crack finished — no weak password found</div>'; }
+      else if(c.done && (s.passwords||0)===0){ html += '<div class="crackbar ok">Task finished — security not established</div>'; }
 
-      var canCrack = s.accounts && s.accounts.length && !c.running;
+      var canCrack = s.activity === 'idle' && s.accounts && s.accounts.length && c.running === false;
       html += '<div class="action"><button class="btn" id="crackbtn" '+(canCrack?'':'disabled')+'>'+
               (c.running?'Cracking…':'Crack captured hashes')+'</button></div>';
 
       var b = document.getElementById('body'); b.innerHTML = html;
       var cb = document.getElementById('crackbtn');
-      if(cb && canCrack) cb.onclick = function(){ cb.disabled=true; cb.textContent='Cracking…'; fetch('/mole/crack').then(poll).catch(function(){}); };
+      if(cb && canCrack) cb.onclick = function(){ cb.disabled=true; cb.textContent='Cracking…'; fetch('/mole/crack').then(function(r){if(!r.ok) throw Error('Rejected');return r.json();}).then(function(v){if(!v.started) throw Error('Not confirmed');poll();}).catch(function(){unavailable();}); };
     }
 
-    function poll(){ fetch('/mole/state',{cache:'no-store'}).then(function(r){return r.json();}).then(render).catch(function(){}); }
+    var pending=null;
+    function expire(req){if(pending!==req)return;pending=null;req.abort();unavailable();}
+    async function poll(){
+      if(pending){expire(pending);return;}
+      var req=new AbortController(); pending=req;
+      var timer=setTimeout(()=>expire(req),3500);
+      try{
+        var response=await fetch('/mole/state',{cache:'no-store',signal:req.signal});
+        if(!response.ok)throw Error('Unavailable');
+        var s=await response.json();
+        if(!valid(s))throw Error('Invalid observation');
+        if(pending===req)render(s);
+      }catch(e){if(pending===req)unavailable();}
+      finally{clearTimeout(timer);if(pending===req)pending=null;}
+    }
     poll(); setInterval(poll, 4000);
   </script>
 </body>

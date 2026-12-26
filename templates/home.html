@@ -482,7 +482,14 @@
         }, true);
       }
       indicator('hugin', '/hugin/msf/state', 'connected');
-      indicator('mole', '/mole/state', 'active', 'capturing', 'drop box');
+      watch('/mole/state', 15000, data => {
+        const tile=document.getElementById('mole-tile'), label=document.getElementById('mole-state');
+        if(!tile||!label)return;
+        const names={capture:'capture busy',relay:'relay busy',worker:'task active',idle:'drop box',unknown:'Unknown',conflict:'Conflict'};
+        const status=data && Object.hasOwn(names,data.activity)?data.activity:'unknown';
+        tile.classList.toggle('on',['capture','relay','worker','conflict'].includes(status));
+        label.textContent=names[status];
+      }, true);
       indicator('scoutchi', '/scoutchi/state', 'active', 'hunting', 'harvester');
     })();
   </script>
