@@ -93,7 +93,7 @@
       <div class="stage">Stage <span class="num"><b id="snum">1</b>/<b id="stot">1</b></span> — <span id="sname">starting…</span></div>
       <div class="bar"><i id="bar"></i></div>
       <div class="stats"><span id="tested">0 keys</span><span id="speed">0 k/s</span></div>
-      <details class="try" id="candidate"><summary>Show current candidate</summary><span id="cand">…</span></details>
+      <div class="try">testing: <span id="cand">…</span></div>
 <button class="stopbtn" id="stopbtn" onclick="stopIt()">Stop</button>
     </div>
 
@@ -121,7 +121,7 @@
               cancel:()=>controller.abort()};
     }
     function hideSensitive(){
-      el('candidate').open=false; el('cand').textContent='…';
+      el('cand').textContent='…';
       el('secret').open=false; el('key').textContent='';
     }
     function unknown(){
