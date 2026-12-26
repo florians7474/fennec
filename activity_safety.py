@@ -126,6 +126,14 @@ class TransitionLock:
     def has_pending(self):
         return bool(self._pending)
 
+    def pending_owners(self):
+        """Snapshot for a stop-only recovery request holding the lock."""
+        return tuple(sorted(self._pending))
+
+    def is_pending(self, owner):
+        """Read a reservation while the caller holds the transition lock."""
+        return owner in self._pending
+
     def observe(self, states):
         # A start request may return before its background activity is observable.
         # A bare idle reading does not clear an unobserved start reservation.

@@ -34,7 +34,7 @@ if scenario=="long":
 if name=="setup_wifi.html":
  nets=[dict(ssid="Fixture one",bssid=A,signal=80,secure=True),dict(ssid="Fixture two",bssid=B,signal=60,secure=False),dict(ssid="Local d'essai",bssid="02:00:00:00:00:03",signal=45,secure=True)]
  if scenario in ("empty","unknown"):nets=[]
-ctx=dict(networks=nets,conn=conn,current=current,ip=ip,err=err,asset_v=0,station=station,available=scenario!="unknown",profiles_available=True,scan_available=scenario!="unknown",scan_deferred=False,allowed_token="a"*64,user="fixture-user")
+ctx=dict(networks=nets,conn=conn,current=current,ip=ip,err=err,asset_v=0,station=station,available=scenario!="unknown",profiles_available=True,scan_available=scenario!="unknown",scan_deferred=False,pending_recovery=scenario=="pending",allowed_token="a"*64,user="fixture-user")
 html=Environment(autoescape=True).from_string((p/"templates"/name).read_text()).render(**ctx)
 if angle:
  t=ast.parse((p/"app.py").read_text());nodes=[n for n in t.body if isinstance(n,ast.Assign) and any(isinstance(v,ast.Name) and v.id in ("_PORTRAIT_BASE","_ROTATION_CSS") for v in n.targets)];e={};exec(compile(ast.Module(nodes,[]),"<css-only>","exec"),e)
@@ -70,7 +70,7 @@ class NetworkDisplay(unittest.TestCase):
                 k=(u.path,angle,scenario)
                 if k not in self.html:self.html[k]=render(PAGES[u.path],angle,scenario)
                 r.fulfill(status=200,content_type="text/html",body=self.html[k])
-            elif method=="POST" and (u.path.startswith("/connection/to/") or u.path in ("/connection/stop","/setup/wifi/connect")):
+            elif method=="POST" and (u.path.startswith("/connection/to/") or u.path in ("/connection/stop","/connection/recover","/setup/wifi/connect")):
                 fields=parse_qs(r.request.post_data or "",keep_blank_values=True)
                 # Retain form field names only, never input contents.
                 requests.append([method,u.path,sorted(fields)])
@@ -82,6 +82,19 @@ class NetworkDisplay(unittest.TestCase):
         p.on("pageerror",lambda e:errors.append(str(e)))
         p.set_default_timeout(3500);p.goto(BASE+path)
         return p,requests
+
+    def test_pending_recovery_is_explicit_stop_only_post(self):
+        p,n=self.open(scenario="pending")
+        button=p.get_by_role("button",name="Confirm stop",exact=True)
+        self.assertTrue(button.is_visible())
+        bounds=button.bounding_box()
+        self.assertGreaterEqual(min(bounds["width"],bounds["height"]),39)
+        self.assertEqual(len(n),1)
+        button.click()
+        self.assertEqual(n[-1],["POST","/connection/recover",["allowed_token"]])
+        self.assertFalse(any(x[1].startswith("/connection/to/") for x in n))
+        p,n=self.open()
+        self.assertEqual(p.get_by_role("button",name="Confirm stop",exact=True).count(),0)
 
     def test_connect_confirmation_and_cancel(self):
         p,n=self.open()

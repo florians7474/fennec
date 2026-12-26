@@ -22,6 +22,8 @@ class StopAndAdmission(unittest.TestCase):
         env=isolate('app.py', {'_mole_stop_confirmed','_mole_request_check','_mole_peer_check','mole_toggle','mole_relay','mole_crack'}, dict(
             mole_engine=engine, request=SimpleNamespace(args={'intent':intent}), log_event=Mock(),
             has_request_context=lambda:True,g=SimpleNamespace(activity_transition_held=True),
+            _activity_transition=SimpleNamespace(is_pending=lambda owner:False, confirm_stop=Mock()),
+            _activity_states=lambda:{"mole":"idle"},
             redirect=lambda arg:arg, url_for=lambda _,**kw:kw or {'page':'mole'}, jsonify=lambda arg:arg,
             connection_state=lambda:{'type':'ethernet' if ethernet else 'wifi','name':'fixture'},
             vigie_monitor=SimpleNamespace(monitor_state={'active':False}),_require_activity_idle=Mock(side_effect=AssertionError('No admission in negative tests'))))

@@ -69,6 +69,13 @@
   </div>
 
   {% if err %}<div class="err" role="status">{{ err }}</div>{% endif %}
+  {% if pending_recovery|default(false) %}
+    <form class="current-action" method="post" action="/connection/recover">
+      <input type="hidden" name="allowed_token" value="{{ allowed_token }}">
+      <span class="badge">Previous start unconfirmed</span>
+      <button class="btn stop" type="submit">Confirm stop</button>
+    </form>
+  {% endif %}
   {% if not (available|default(true)) %}<div class="err">Allowed networks unavailable. Current Wi-Fi can still be managed.</div>{% endif %}
   {% if not (profiles_available|default(true)) %}<div class="err">Saved Wi-Fi profiles could not be read.</div>{% endif %}
   {% if not conn.type and not current %}<div class="current-action"><a class="btn go" href="/setup/wifi">Wi-Fi setup</a></div>{% endif %}

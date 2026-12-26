@@ -31,6 +31,7 @@ from activity_history import summarize_sessions
 import sentry_store
 import power_store
 import allowed_store
+import service_health
 import secrets
 import ipaddress
 import pwd
@@ -499,7 +500,7 @@ _ACTIVITY_TRANSITIONS = frozenset({
     'scoutchi_toggle', 'mole_toggle', 'mole_crack', 'mole_relay',
     'hugin_msf_scan', 'hugin_msf_connect', 'hugin_msf_disconnect',
     'hugin_run', 'hugin_session_run',
-    'connection_to', 'connection_stop', 'setup_wifi_connect',
+    'connection_to', 'connection_stop', 'connection_recover', 'setup_wifi_connect',
 })
 # A remote operation has no locally authoritative stop confirmation. Keep its
 # actions closed under exclusive mode; local analysis and existing views remain.
@@ -550,7 +551,7 @@ def _require_activity_idle(owner, *, reserve=True):
         abort(code, description=reason)
 
 
-def _systemctl(action, service):
+def _systemctl(action, service, *, confirm=True):
     if action == "start":
         # Outside the catch below so a refusal cannot turn into an ignored False.
         _require_activity_idle(owner_for_unit(service))
@@ -559,7 +560,7 @@ def _systemctl(action, service):
             ["sudo", "-n", "/usr/bin/systemctl", action, service],
             check=True, capture_output=True, timeout=20,
         )
-        if action == "stop" and has_request_context() and getattr(g, 'activity_transition_held', False):
+        if confirm and action == "stop" and has_request_context() and getattr(g, 'activity_transition_held', False):
             if _activity_transition.has_pending:
                 _activity_transition.confirm_stop(owner_for_unit(service), _activity_states())
         return True
@@ -603,8 +604,9 @@ import threading as _threading
 EVENTS_FILE = os.path.join(BASE, "events.json")
 EVENTS_MAX = 200
 
-# Module -> primary systemd unit (crash detection) and display label (journal).
-MODULE_SERVICE = {"bjorn": "bjorn", "mirage": "fennec-mirage"}
+# Only read service states. Thread-only activities retain their own observations.
+MODULE_SERVICE = {owner: units for owner, units in OWNER_UNITS.items() if units}
+MODULE_SERVICE["fennec"] = ("fennec.service",)
 MODULE_LABEL = {"bjorn": "Bjorn", "mirage": "Mirage",
                 "cracking": "Sly", "vigie": "Sentry", "hugin": "Hugin",
                 "mole": "Mole", "echo": "Echo", "scoutchi": "Scoutchi", "fennec": "Fennec"}
@@ -646,20 +648,19 @@ def _is_failed(service):
     except Exception:
         return False
 
-_failed_seen = set()
+_failed_seen = set()  # retained for existing selection bookkeeping
+_crash_lock = _threading.Lock()
+_crash_journal = service_health.CrashJournal()
 
 def refresh_crashed():
-    """Return the set of modules whose service crashed, logging each new crash once."""
-    crashed = set()
-    for mod, svc in MODULE_SERVICE.items():
-        if _is_failed(svc):
-            crashed.add(mod)
-            if mod not in _failed_seen:
-                _failed_seen.add(mod)
-                log_event(mod, "error", MODULE_LABEL.get(mod, mod) + " service crashed")
-        else:
-            _failed_seen.discard(mod)
-    return crashed
+    """Journal failed systemd units once, independent of application selection."""
+    with _crash_lock:
+        units = tuple(unit for group in MODULE_SERVICE.values() for unit in group)
+        observed = service_health.failed_units(units)
+        return _crash_journal.update(
+            MODULE_SERVICE, observed,
+            lambda mod, unit: log_event(mod, "error",
+                MODULE_LABEL.get(mod, mod) + " service crashed (" + unit + ")"))
 
 # Deduplication state so polled routes log a change once, not on every poll.
 _sly_logged = {"bssid": None}
@@ -1488,9 +1489,13 @@ def toggle(name):
             app_state["active_mode"] = None
         log_event(name, "info", MODULE_LABEL.get(name, name) + " stopped")
         return redirect(url_for("mode", name=name))
-    if vigie_monitor.monitor_state["active"]:   # another mode starts: stop Sentry monitoring
-        vigie_monitor.stop()
     current = app_state["active_mode"]
+    if name == "bjorn" and current != name:
+        ok, msg = bjorn_wifi_gate()
+        if not ok:
+            return redirect(url_for("mode", name="bjorn", err=msg))
+    if vigie_monitor.monitor_state["active"]:   # existing transition, after validation
+        vigie_monitor.stop()
     if current == "vigie":
         current = None
     if current == name:
@@ -1498,10 +1503,6 @@ def toggle(name):
         app_state["active_mode"] = None
         log_event(name, "info", MODULE_LABEL.get(name, name) + " stopped")
     else:
-        if name == "bjorn":
-            ok, msg = bjorn_wifi_gate()
-            if not ok:
-                return redirect(url_for("mode", name="bjorn", err=msg))
         if current:
             stop(current)
             log_event(current, "info", MODULE_LABEL.get(current, current) + " stopped")
@@ -2161,6 +2162,7 @@ def wps_stop():
 @app.route("/cracking/stop")
 def crack_stop():
     if raton_engine.stop() is True:
+        _activity_transition.confirm_stop("cracking", _activity_states())
         sly_history_event("local", "end")
         return jsonify({"ok": True})
     sly_history_event("local", "uncertain")
@@ -2387,6 +2389,8 @@ _NETWORK_MESSAGES = {
     "restored": "Connection change failed. NetworkManager restored its previous configuration.",
     "uncertain": "Connection change or restoration not confirmed. Check the local screen.",
     "helper": "Network helper requires an update. No connection change was attempted.",
+    "stop_recovered": "Pending stops confirmed. You can retry the connection separately.",
+    "stop_pending": "A stop remains unconfirmed. No connection change was attempted.",
 }
 
 
@@ -2451,7 +2455,35 @@ def connection():
     return render_template("connection.html", networks=networks, current=current, conn=conn,
                            station=station, available=available, profiles_available=profiles is not None,
                            err=_NETWORK_MESSAGES.get(request.args.get("notice")),
-                           allowed_token=_allowed_token())
+                           allowed_token=_allowed_token(),
+                           pending_recovery=_is_local() and _activity_transition.has_pending)
+
+
+@app.route("/connection/recover", methods=["POST"])
+def connection_recover():
+    """Local, explicit stop-only recovery; never try a new activity or Wi-Fi."""
+    if not _is_local():
+        abort(403)
+    _check_allowed_token()
+    if not getattr(g, 'activity_transition_held', False):
+        abort(503)
+    for owner in _activity_transition.pending_owners():
+        if owner not in OWNER_UNITS:
+            continue
+        acknowledged = True
+        # The existing in-process cancellation paths are separate from units.
+        if owner == "cracking":
+            acknowledged = raton_engine.stop() is True
+        elif owner == "vigie":
+            acknowledged = vigie_monitor.stop() is True
+        for service in reversed(OWNER_UNITS[owner]):
+            # Only known local units. Do not clear the reservation part-way
+            # through a group of stop requests.
+            if _systemctl("stop", service.removesuffix(".service"), confirm=False) is not True:
+                acknowledged = False
+        if acknowledged:
+            _activity_transition.confirm_stop(owner, _activity_states())
+    return _network_redirect("connection", "stop_recovered" if _network_idle() else "stop_pending")
 
 
 @app.route("/connection/to/<bssid>", methods=["POST"])
@@ -2864,6 +2896,7 @@ def _mole_stop_confirmed(kind, stop_action):
     if stop_action() is not True or mole_engine.activity_observation().get(kind) != "idle":
         log_event("mole", "warn", "Mole stop not confirmed")
         return False
+    _activity_transition.confirm_stop("mole", _activity_states())
     log_event("mole", "info", "Mole " + kind + " stopped")
     return True
 
@@ -2873,7 +2906,7 @@ def _mole_request_check(kind, stop, peer):
     state = mole_engine.activity_observation()
     if intent == "stop":
         # Explicit stop never falls through to a start, including stale pages.
-        if state.get(kind) == "idle":
+        if state.get(kind) == "idle" and not _activity_transition.is_pending("mole"):
             return redirect(url_for("mole"))
         ok = _mole_stop_confirmed(kind, stop)
         return redirect(url_for("mole", err=None if ok else "stop"))
@@ -2959,16 +2992,17 @@ def mole_relay():
 def scoutchi():
     nets = load_whitelist()
     nets.sort(key=lambda r: (r.get("name") or "").lower())
-    rows, _ = scoutchi_session_history()
+    rows, history_available = scoutchi_session_history()
     recorded_start = rows[0]["start"] if rows and rows[0]["state"] == "No recorded stop" else None
     return render_template("scoutchi.html", whitelist=nets,
-                           err=request.args.get("err"), recorded_start=recorded_start)
+                           err=request.args.get("err"), recorded_start=recorded_start,
+                           history_available=history_available)
 
 
 def scoutchi_session_history(module="scoutchi"):
     try:
         return summarize_sessions(read_events(), module), True
-    except (OSError, TypeError, ValueError, AttributeError):
+    except (OSError, TypeError, ValueError, AttributeError, power_store.Unavailable):
         return [], False
 
 
@@ -3005,7 +3039,9 @@ def render_session_history(module, template):
 
 @app.route("/scoutchi/state")
 def scoutchi_state():
-    return jsonify(scoutchi_engine.snapshot())
+    snapshot = scoutchi_engine.snapshot()
+    snapshot["stop_pending"] = _activity_transition.is_pending("scoutchi")
+    return jsonify(snapshot)
 
 @app.route("/scoutchi/toggle")
 def scoutchi_toggle():
@@ -3014,8 +3050,12 @@ def scoutchi_toggle():
     if active is None:
         log_event("scoutchi", "warn", "Scoutchi state unconfirmed")
         return redirect(url_for("scoutchi", err="state"))
-    if active:
+    if active or _activity_transition.is_pending("scoutchi") or request.args.get("intent") == "stop":
         if not scoutchi_engine.stop() or scoutchi_engine.is_active() is not False:
+            log_event("scoutchi", "warn", "Scoutchi stop unconfirmed")
+            return redirect(url_for("scoutchi", err="stop"))
+        _activity_transition.confirm_stop("scoutchi", _activity_states())
+        if _activity_transition.is_pending("scoutchi"):
             log_event("scoutchi", "warn", "Scoutchi stop unconfirmed")
             return redirect(url_for("scoutchi", err="stop"))
         if app_state["active_mode"] == "scoutchi":
@@ -3033,6 +3073,13 @@ def scoutchi_toggle():
         app_state["active_mode"] = "scoutchi"
         log_event("scoutchi", "info", "Scoutchi sweeping")
     else:
+        # A failed start can still have left a delayed service job. Reconcile
+        # only through the existing stop action and an authoritative idle check.
+        if scoutchi_engine.stop() is True and scoutchi_engine.is_active() is False:
+            _activity_transition.confirm_stop("scoutchi", _activity_states())
+        if _activity_transition.is_pending("scoutchi"):
+            log_event("scoutchi", "warn", "Scoutchi stop unconfirmed")
+            return redirect(url_for("scoutchi", err="stop"))
         return redirect(url_for("scoutchi", err="start"))
     return redirect(url_for("scoutchi"))
 

@@ -73,6 +73,9 @@ jobs:
       - name: Verify station connection transactions and rollback (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_network_connection.py
 
+      - name: Verify global fault isolation and read-only installed consistency
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_global_stability.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

@@ -71,7 +71,9 @@ class StopAcknowledgement(unittest.TestCase):
         logger = Mock()
         env = extract("app.py", {"scoutchi_toggle"},
                       dict(scoutchi_engine=fake, app_state={"active_mode":"scoutchi"},
-                           log_event=logger, redirect=lambda x:x,
+                           log_event=logger, redirect=lambda x:x, request=SimpleNamespace(args={}),
+                           _activity_transition=SimpleNamespace(is_pending=lambda owner:False, confirm_stop=Mock()),
+                           _activity_states=lambda:{"scoutchi":"idle"},
                            url_for=lambda page, **kw: (page,kw)))
         return env, fake, logger
 

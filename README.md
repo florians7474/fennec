@@ -135,6 +135,31 @@ all systemd services. No sensitive data is stored in the repository.
 Reboot once after the install when using a local display. Fennec then starts as
 a service and opens automatically in the selected kiosk profile.
 
+## Installed-file consistency
+
+A Git checkout and the files installed under `/usr/local/bin` are separate.
+After a fast-forward update of the v1.4 branch, run the read-only check as the
+normal installation account, from the checkout:
+
+```sh
+python3 scripts/check-installed.py
+```
+
+Exit 0 means every launcher script copied by the installer matches the checkout
+(including the account-specific Bjorn wrapper); exit 1 lists stale, missing or
+unreadable copies, and exit 2 means the check itself is incomplete. This does
+not verify running processes, unit overrides, package versions or hardware.
+Never restart an uncertain activity to test an update. Resolve mismatches
+before treating an installed revision as validated. No automatic installation
+or data cleanup is performed.
+
+For the ordinary station connection helpers, the v1.4 connection page already
+checks the installed helper protocol. If the read-only check reports either
+station helper stale, refresh those two files from the reviewed checkout
+using the installation account's normal administrator procedure, then repeat
+the check. The station update does not require changing network profiles or
+application records.
+
 ## Reproducible releases
 
 Each stable release locks Fennec's external source revisions in `system/sources.lock`: Bjorn, routerkeygen and SecLists are checked out at their recorded commits, while the Waveshare overlay archive is verified with SHA-256. A fresh installation of the same Fennec release therefore uses the same tracked sources.

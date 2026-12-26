@@ -51,7 +51,7 @@ def isolated(**overrides):
                OWNER_UNITS=OWNER_UNITS, request=SimpleNamespace(args={},form={}), session={},
                redirect=lambda route, **kw:route, url_for=lambda page, **kw:(page, kw),
                render_template=lambda page, **kw:kw, jsonify=lambda value:value,
-               _check_allowed_token=Mock(), _allowed_token=lambda:TOKEN,
+               _check_allowed_token=Mock(), _allowed_token=lambda:TOKEN, _is_local=lambda:True,
                pwd=SimpleNamespace(getpwuid=lambda uid:SimpleNamespace(pw_name="fixture-user")),
                os=SimpleNamespace(geteuid=lambda:1000,environ={}))
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "<station-fixtures>", "exec"), env)

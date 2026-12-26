@@ -146,6 +146,17 @@ class RecoverySurface(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path=path)[0], '404 Not Found')
 
+    def test_independent_maintenance_status_never_exposes_records(self):
+        for available in (True, False):
+            with patch.object(recovery, "journal_available", return_value=available):
+                status, headers, body = self.request(path="/maintenance")
+                self.assertEqual(status, "200 OK")
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertIn(b"Journal readable." if available else b"Journal unavailable.", body)
+                self.assertNotIn(b"<form", body)
+                self.assertEqual(self.request(path="/maintenance", method="POST")[0], "405 Method Not Allowed")
+                self.assertEqual(self.request(path="/maintenance", remote="192.0.2.10")[0], "403 Forbidden")
+
     def test_no_mutating_requests(self):
         for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
             with self.subTest(method=method):

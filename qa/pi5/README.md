@@ -225,3 +225,29 @@ only the updated Flask code does not invoke an older helper; protocol mismatch
 is explicitly reported before any connection change. Real station association,
 credentials handling by the installed NetworkManager, DHCP, reconnection and
 physical touchscreen behavior require the Pi 5 bench validation.
+
+## Global review follow-up (v1.4)
+
+```sh
+FENNEC_ROOT=. python3 -B qa/pi5/test_global_stability.py
+```
+
+The tests use only synthetic journals and dummy service/engine responses.
+An unobserved launch is never released by the passage of time or an idle
+sample alone. The existing stop-only paths can reconcile a reservation with
+confirmed stop and idle evidence; the admission and remote-action restrictions
+remain unchanged. Scoutchi's failed start is followed by stop-only cleanup, no
+retry. The global suite also checks the previous-activity prerequisite,
+journal failure isolation, read-only service crash observations, and installed
+script consistency. A full automatic handover across unknown or unverified
+activity owners and full per-process application isolation are not claimed.
+Verify on the actual Pi after updating. No retention limits changed.
+
+The local Network connection page can explicitly request stop-only reconciliation
+of a pending reservation. It cannot change a connection or launch or retry
+an activity. It requires the existing serialized request boundary, local
+access and the existing per-session form token. Failed or unknown observations
+remain blocked. The separate startup recovery server exposes a local read-only
+software-status page, including journal readability, without loading
+application engines or returning records. Normal application availability
+after a failed import still requires separate application processes.

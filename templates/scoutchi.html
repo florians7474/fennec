@@ -93,6 +93,9 @@
     </div>
 
     <div class="notice" id="actionNotice" role="status" hidden></div>
+    {% if not history_available|default(true) %}
+    <div class="notice" role="status">Session journal unavailable. Existing records are preserved.</div>
+    {% endif %}
     <div class="scoutchiband">
       <img id="scoutchiface" src="/static/scoutchi6.png" alt="">
       <div class="sbtext">
@@ -143,12 +146,12 @@
     var band = document.querySelector('.scoutchiband');
     var control = document.getElementById('startbtn');
     // Preserve the existing navigation only while a valid state permits it.
-    function controlState(enabled, active){
-      control.textContent = enabled ? (active ? 'Stop' : 'Start') : 'Unavailable';
+    function controlState(enabled, active, stopPending){
+      control.textContent = enabled ? (stopPending ? 'Confirm stop' : (active ? 'Stop' : 'Start')) : 'Unavailable';
       control.className = 'startbtn' + (enabled && active ? ' stop' : '') + (enabled ? '' : ' off');
       control.setAttribute('aria-disabled', enabled ? 'false' : 'true');
       if(enabled){
-        control.setAttribute('href','/scoutchi/toggle');
+        control.setAttribute('href', active || stopPending ? '/scoutchi/toggle?intent=stop' : '/scoutchi/toggle');
         control.removeAttribute('tabindex');
       } else {
         control.removeAttribute('href');
@@ -208,13 +211,17 @@
       var ads = s.adapters || [];
       var noAdapter = !s.active && ads.length === 0;
 
-      controlState(!noAdapter,s.active);
+      controlState(!noAdapter || s.stop_pending === true,s.active || s.stop_pending === true,s.stop_pending === true && !s.active);
       document.getElementById('lead').textContent = s.active
         ? 'Activity is reported running.'
         : (noAdapter
             ? 'Plug a monitor-mode Wi-Fi adapter to start — none detected.'
             : 'Start the sweep to harvest handshakes and PMKIDs.');
 
+      if(s.stop_pending === true && !s.active){
+        document.getElementById('lead').textContent = 'Previous start was not confirmed. Confirm stop before retrying.';
+        st.className='pill unknown'; st.textContent='Pending';
+      }
       document.getElementById('slots').innerHTML = chip(ads[0]||null, 0) + chip(ads[1]||null, 1);
       // Two power-hungry adapters exceed the Pi's USB budget, so warn until a 2nd is in.
       document.getElementById('adapthint').style.display = ads.length < 2 ? 'block' : 'none';
@@ -249,6 +256,7 @@
     var pending = null;
     function validState(s){
       return s && typeof s.active === 'boolean' && Array.isArray(s.adapters) && Array.isArray(s.recent)
+        && (typeof s.stop_pending === 'undefined' || typeof s.stop_pending === 'boolean')
         && (typeof s.stats_available === 'undefined' || typeof s.stats_available === 'boolean')
         && ['handshakes','pmkid','aps','deauth'].every(function(key){
           return Number.isFinite(s[key]) && s[key] >= 0;
