@@ -32,6 +32,13 @@ if [ -f "$LCD_CONF" ]; then
     fi
 fi
 
+# Display setup is independent. Keep the original prerequisite for every
+# subsequent provisioning step, including any changes to the radio.
+CONF=/etc/pwnagotchi/config.toml
+if [ ! -f "$CONF" ]; then
+    exit 0
+fi
+
 # --- 2. Enable the Wi-Fi radio so networks are scannable out of the box ---
 # A Raspberry Pi keeps Wi-Fi rfkill-blocked until a regulatory country is set.
 # Without this a fresh image shows no networks at all, and the first-run Wi-Fi
@@ -86,7 +93,6 @@ EOF
 done
 
 # --- 4. First-boot bettercap password ---
-CONF=/etc/pwnagotchi/config.toml
 CAP=/etc/pwnagotchi/pwnagotchi-auto.cap
 PLACEHOLDER=__BETTERCAP_PASS__
 if [ -f "$CONF" ] && grep -q "$PLACEHOLDER" "$CONF"; then

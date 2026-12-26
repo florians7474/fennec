@@ -1,0 +1,199 @@
+{
+  "group": "display",
+  "tests_run": 36,
+  "results": [
+    {
+      "id": "test_display.Display.test_badges_can_recover_after_outage",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_cancel_stays_locked",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_echo_label_is_stable_when_only_peer_badge_changes",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_echo_label_without_peer",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_empty_view_back_action",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_fault_clears_old_activity_text",
+      "status": "FAIL",
+      "reason": "Lists differ: [0, 7] != []"
+    },
+    {
+      "id": "test_display.Display.test_fault_invalidates_connection",
+      "status": "FAIL",
+      "reason": "1 is not false : old connection still appears current"
+    },
+    {
+      "id": "test_display.Display.test_fault_keeps_navigation_available",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_home_passive",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_home_refresh_preserves_page",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_json_error_never_means_active",
+      "status": "FAIL",
+      "reason": "3 != 0 : HTTP 503 interpreted as success"
+    },
+    {
+      "id": "test_display.Display.test_keyboard_landscape",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_keyboard_left",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_keyboard_read_only",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_keyboard_right",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_long_press_unlocks",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_mascots_present",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_menu",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_menu_returns_to_selected_page",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_no_accumulation_while_pending",
+      "status": "FAIL",
+      "reason": "6 != 3 : overlapping polls while replies are pending"
+    },
+    {
+      "id": "test_display.Display.test_only_first_badge_unavailable",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_only_second_badge_unavailable",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_only_third_badge_unavailable",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_page_clamped",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_page_navigation",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_page_restored",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_power_failure_can_be_dismissed",
+      "status": "FAIL",
+      "reason": "False is not true : simulated failure left the launcher stuck in progress"
+    },
+    {
+      "id": "test_display.Display.test_recover_after_bad_response",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_short_press_locked",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_slow_badges_do_not_block_pages",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_stale_reply_ignored",
+      "status": "FAIL",
+      "reason": "3 != 0 : earlier response superseded newer UI state"
+    },
+    {
+      "id": "test_display.Display.test_status_failure_does_not_break_lock",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_text_keyboard",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_ui_tile_count",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_view_one",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_display.Display.test_view_two",
+      "status": "PASS",
+      "reason": ""
+    }
+  ],
+  "summary": {
+    "PASS": 30,
+    "FAIL": 6,
+    "ERROR": 0,
+    "SKIP": 0
+  },
+  "duration_seconds": 33.23,
+  "python": "3.12.16",
+  "input_sha256": {
+    "app.py": "ea890cb63e7db7a9395960cc61d3485bc7866c316dffc3b0ac7d22b205ecb77b",
+    "templates/home.html": "811d4da83185344dabd67f954cdbac019c95e256c3ddf6e66d840339ecac53f9",
+    "templates/map.html": "7e1987c5b02b63e445f794aa5868b14d567c4eead04ba5cd3a52a05bfc4ca829"
+  }
+}

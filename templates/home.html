@@ -5,6 +5,19 @@
   <meta name="viewport" content="width=480, initial-scale=1">
   <title>Fennec</title>
   <link rel="icon" type="image/png" href="/static/fennec.png">
+  {% if summary_unavailable | default(false) %}
+  <style>
+    body { background:#0d1117; color:#e6edf3; font:16px sans-serif; text-align:center; margin:15vh auto; }
+    a { color:#01f994; display:inline-block; padding:16px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Fennec</h1>
+    <p>Home summary unavailable.</p>
+    <a href="/">Reload home</a>
+  </main>
+  {% else %}
   <script>
     // Splash only on app startup, not on every return to the home screen.
     try {
@@ -99,6 +112,7 @@
     .state { display:flex; align-items:center; gap:5px; margin-top:2px; font-size:10px; color:#8b949e; }
     .pastille { width:6px; height:6px; border-radius:50%; background:#5a6673; }
     .on .pastille { background:#2ea043; box-shadow:0 0 6px #2ea043; }
+    .snapshot { display:flex; align-items:baseline; gap:3px; white-space:nowrap; color:#aab2bd; font-size:9px; }
     .on .state { color:#2ea043; }
     .err .pastille { background:#f85149; box-shadow:0 0 7px #f85149; }
     .err .state { color:#f85149; font-weight:600; }
@@ -176,7 +190,7 @@
         <path d="M9 12.2l2 2 4-4.2"/>
       </svg>
     </a>
-    <button class="power" onclick="document.getElementById('pwrdlg').style.display='flex'" title="Power">
+    <button class="power" onclick="showPower()" title="Power">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3v9"/><path d="M6.4 6.4a9 9 0 1 0 11.2 0"/>
       </svg>
@@ -196,7 +210,7 @@
       <a class="app" href="/map">
         <div class="icone echo"><img src="/static/echo.png" alt="Echo"></div>
         <div class="name">Echo</div>
-        <div class="state">{{ echo_count }} mapped</div>
+        <div class="snapshot"><span class="state">{{ echo_count }} mapped</span> at load</div>
       </a>
 
       <a class="app {{ 'on' if active=='cracking' }}" href="/mode/cracking">
@@ -254,7 +268,7 @@
 
   <div id="pwrdlg" class="pwr-overlay">
     <div class="pwr-box">
-      <div class="pwr-title">Power</div>
+      <div class="pwr-title" role="status">Power</div>
       <div class="pwr-btns">
         <button class="pwr-act pwr-lock" onclick="lockScreen()">Lock screen</button>
         <button class="pwr-act pwr-rotate" onclick="rotateScreen(this)">Rotate screen</button>
@@ -290,12 +304,33 @@
   </div>
 
   <script>
-    function doPower(action, btn) {
-      btn.disabled = true;
-      var box = document.querySelector('#pwrdlg .pwr-box');
-      box.innerHTML = '<div class="pwr-title">' +
-        (action === 'reboot' ? 'Rebooting…' : 'Shutting down…') + '</div>';
-      fetch('/power/' + action, { method: 'POST' });
+    function showPower() {
+      const dialog = document.getElementById('pwrdlg');
+      dialog.querySelector('.pwr-title').textContent = 'Power';
+      dialog.style.display = 'flex';
+    }
+
+    async function doPower(action, btn) {
+      if (btn.disabled) return;
+      const box = btn.closest('.pwr-box');
+      const title = box.querySelector('.pwr-title');
+      const buttons = box.querySelectorAll('button');
+      buttons.forEach(button => button.disabled = true);
+      title.textContent = 'Sending request…';
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 22000);
+      try {
+        const response = await fetch('/power/' + action, {
+          method: 'POST', signal: controller.signal, redirect: 'error'
+        });
+        if (response.status !== 204) throw new Error('Unconfirmed');
+        title.textContent = action === 'reboot' ? 'Reboot requested' : 'Shutdown requested';
+      } catch {
+        title.textContent = 'Power request unconfirmed';
+      } finally {
+        clearTimeout(timer);
+        buttons.forEach(button => button.disabled = false);
+      }
     }
 
     // Flip the screen 180° (software). Instant and reversible: toggle, reload.
@@ -362,81 +397,69 @@
     })();
   </script>
   <script>
-    // The kiosk never reloads the home, so refresh the connection badge live.
-    (function(){
+    // Each display field owns one request. A missed deadline invalidates
+    // both the colour and the text. Late responses cannot change the UI.
+    (function () {
+      function watch(url, period, paint, immediate) {
+        let pending = null;
+        function expire(request) {
+          if (pending !== request) return;
+          pending = null;
+          request.abort();
+          paint(null);
+        }
+        async function refresh() {
+          if (pending) {
+            expire(pending);
+            return;
+          }
+          const request = new AbortController();
+          pending = request;
+          const timer = setTimeout(() => expire(request), 6000);
+          try {
+            const response = await fetch(url, {cache:'no-store', signal:request.signal});
+            if (!response.ok) throw new Error('Unavailable');
+            const value = await response.json();
+            if (pending === request) paint(value);
+          } catch {
+            if (pending === request) paint(null);
+          } finally {
+            clearTimeout(timer);
+            if (pending === request) pending = null;
+          }
+        }
+        if (immediate) refresh();
+        setInterval(refresh, period);
+      }
+
       var ETH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="4" rx="1"/><rect x="3" y="17" width="6" height="4" rx="1"/><rect x="15" y="17" width="6" height="4" rx="1"/><path d="M12 7v3M6 17v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/></svg>';
       var WIFI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="0.6"/></svg>';
-      var badge = document.getElementById('conn-badge');
-      var ico = document.getElementById('conn-ico');
-      var name = document.getElementById('conn-name');
-      if (!badge) return;
-      function refresh(){
-        fetch('/connection/state', {cache:'no-store'})
-          .then(function(r){ return r.json(); })
-          .then(function(d){
-            ico.innerHTML = (d.type === 'ethernet') ? ETH : WIFI;
-            name.textContent = d.name || 'Offline';
-            badge.classList.toggle('ok', !!d.type);
-          })
-          .catch(function(){});
+      const badge = document.getElementById('conn-badge');
+      const ico = document.getElementById('conn-ico');
+      const name = document.getElementById('conn-name');
+      if (badge && ico && name) watch('/connection/state', 8000, data => {
+        const known = data && ['wifi', 'ethernet', null].includes(data.type)
+                      && typeof data.name === 'string';
+        badge.classList.toggle('ok', !!(known && data.type));
+        name.textContent = known ? (data.name || 'Offline') : 'Unknown';
+        ico.innerHTML = !known ? '' : (data.type === 'ethernet' ? ETH : WIFI);
+      }, false);
+
+      function indicator(id, url, field, onText, offText) {
+        const tile = document.getElementById(id + '-tile');
+        const label = document.getElementById(id + '-state');
+        if (!tile || !label) return;
+        const normal = offText || label.textContent;
+        watch(url, 15000, data => {
+          const known = data && typeof data[field] === 'boolean';
+          const on = !!(known && data[field]);
+          tile.classList.toggle('on', on);
+          label.textContent = known ? (on && onText ? onText : normal) : 'Unknown';
+        }, true);
       }
-      setInterval(refresh, 8000);
-    })();
-  </script>
-  <script>
-    // Hugin tile: green dot when Metasploit (RPC) is connected, grey otherwise.
-    (function(){
-      var tile = document.getElementById('hugin-tile');
-      var state = document.getElementById('hugin-state');
-      if (!tile || !state) return;
-      function refresh(){
-        fetch('/hugin/msf/state', {cache:'no-store'})
-          .then(function(r){ return r.json(); })
-          .then(function(s){
-            tile.classList.toggle('on', !!(s && s.connected));
-          })
-          .catch(function(){ tile.classList.remove('on'); });
-      }
-      refresh();
-      setInterval(refresh, 15000);
-    })();
-  </script>
-  <script>
-    // Mole tile: green dot while the drop-box capture is running.
-    (function(){
-      var tile = document.getElementById('mole-tile');
-      var state = document.getElementById('mole-state');
-      if (!tile) return;
-      function refresh(){
-        fetch('/mole/state', {cache:'no-store'})
-          .then(function(r){ return r.json(); })
-          .then(function(s){
-            tile.classList.toggle('on', !!(s && s.active));
-            if (state) state.textContent = (s && s.active) ? 'capturing' : 'drop box';
-          })
-          .catch(function(){ tile.classList.remove('on'); });
-      }
-      refresh();
-      setInterval(refresh, 15000);
-    })();
-  </script>
-  <script>
-    // Scoutchi tile: green dot while the harvester is running.
-    (function(){
-      var tile = document.getElementById('scoutchi-tile');
-      var state = document.getElementById('scoutchi-state');
-      if (!tile) return;
-      function refresh(){
-        fetch('/scoutchi/state', {cache:'no-store'})
-          .then(function(r){ return r.json(); })
-          .then(function(s){
-            tile.classList.toggle('on', !!(s && s.active));
-            if (state) state.textContent = (s && s.active) ? 'hunting' : 'harvester';
-          })
-          .catch(function(){ tile.classList.remove('on'); });
-      }
-      refresh();
-      setInterval(refresh, 15000);
+      indicator('hugin', '/hugin/msf/state', 'connected');
+      indicator('mole', '/mole/state', 'active', 'capturing', 'drop box');
+      indicator('scoutchi', '/scoutchi/state', 'active', 'hunting', 'harvester');
     })();
   </script>
   <script>
@@ -490,5 +513,6 @@
       sync();
     })();
   </script>
+  {% endif %}
 </body>
 </html>

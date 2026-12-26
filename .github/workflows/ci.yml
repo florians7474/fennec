@@ -23,7 +23,12 @@ jobs:
 
       - name: Validate installer and source lock syntax
         run: |
-          bash -n install.sh scripts/verify-sources.sh scripts/check-upstream-updates.sh
+          bash -n install.sh
+          bash -n scripts/verify-sources.sh
+          bash -n scripts/check-upstream-updates.sh
+          bash -n system/fennec-firstboot
+          sh -n system/xinitrc
+          sh -n system/display-profiles/hdmi/xinitrc
           bash scripts/verify-sources.sh --offline
 
       - name: Verify locked external sources

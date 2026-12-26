@@ -1,8 +1,7 @@
 [Unit]
-Description=Fennec first-boot setup (per-device secrets)
+Description=Fennec display and first-boot setup
 After=local-fs.target
 Before=fennec.service getty@tty1.service
-ConditionPathExists=/etc/pwnagotchi/config.toml
 
 [Service]
 Type=oneshot

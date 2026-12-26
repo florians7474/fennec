@@ -1,0 +1,199 @@
+{
+  "group": "core",
+  "tests_run": 36,
+  "results": [
+    {
+      "id": "test_launcher.HomeTests.test_display_is_read_only",
+      "status": "FAIL",
+      "reason": "None != 'scoutchi' : reading home changed the shared selection"
+    },
+    {
+      "id": "test_launcher.HomeTests.test_empty_counter",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.HomeTests.test_normal_home",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.HomeTests.test_offline_entry",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.HomeTests.test_offline_setup_independent_of_status",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.HomeTests.test_offline_skipped",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.HomeTests.test_one_snapshot_per_render",
+      "status": "FAIL",
+      "reason": "2 != 1 : two connection reads during one local render"
+    },
+    {
+      "id": "test_launcher.HomeTests.test_optional_counter_timeout",
+      "status": "FAIL",
+      "reason": "unhandled synthetic timeout at display boundary: load_wardrive"
+    },
+    {
+      "id": "test_launcher.HomeTests.test_optional_status_timeout",
+      "status": "FAIL",
+      "reason": "unhandled synthetic timeout at display boundary: refresh_crashed"
+    },
+    {
+      "id": "test_launcher.HomeTests.test_stopped_view_does_not_hide_home",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_boot_not_gated_by_feature_config",
+      "status": "FAIL",
+      "reason": "Regex matched: 'ConditionPathExists=/etc/pwnagotchi/' matches '(?m)^ConditionPathExists=.*/pwnagotchi/' in '[Unit]\\nDescription=Fennec first-boot setup (per-device secrets)\\nAfter=local-fs.target\\nBefore=fennec.service getty@tty1.service\\nConditionPathExists=/etc/pwnagotchi/config.toml\\n\\n[Service]\\nType=oneshot\\nRemainAfterExit=yes\\n# Safety net: this unit only does fast file "
+    },
+    {
+      "id": "test_launcher.Independence.test_display_no_direct_cross_stop",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_empty_view_no_compulsory_peer_link",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_freshness_of_counter_is_explicit",
+      "status": "FAIL",
+      "reason": "True is not false : snapshot displayed without a freshness indication"
+    },
+    {
+      "id": "test_launcher.Independence.test_home_offline_skipped_with_no_selection",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_journal_not_tied_to_engine_variables",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_launcher_service_dependencies",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_no_shared_stop_in_other_handlers",
+      "status": "FAIL",
+      "reason": "5 != 0 : shared stop references in 5 handlers; inspect resource policy"
+    },
+    {
+      "id": "test_launcher.Independence.test_optional_imports_isolated",
+      "status": "FAIL",
+      "reason": "['hugin', 'hugin_msf', 'mole_engine', 'raton_engine', 'scoutchi_engine', 'vigie_monitor'] is not false : eager imports of local features: hugin, hugin_msf, mole_engine, raton_engine, scoutchi_engine, vigie_monitor"
+    },
+    {
+      "id": "test_launcher.Independence.test_route_uniqueness",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_unique_view_names",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_viewer_does_not_directly_start_or_stop_services",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Independence.test_viewer_no_direct_engine_access",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_boot_rejects_bad_http_and_timeout",
+      "status": "FAIL",
+      "reason": "['system/xinitrc HTTP', 'system/xinitrc deadline', 'system/display-profiles/hdmi/xinitrc HTTP', 'system/display-profiles/hdmi/xinitrc deadline'] is not false : kiosk readiness checks to review: system/xinitrc HTTP, system/xinitrc deadline, system/display-profiles/hdmi/xinitrc HTTP, system/display-profiles/hdmi/xinitrc deadline"
+    },
+    {
+      "id": "test_launcher.Shell.test_ci_checks_each_script_individually",
+      "status": "FAIL",
+      "reason": "['          bash -n install.sh scripts/verify-sources.sh scripts/check-upstream-updates.sh'] is not false : bash -n checks only the first script in a positional list"
+    },
+    {
+      "id": "test_launcher.Shell.test_display_setup_syntax",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_docs_consistent_module_status",
+      "status": "FAIL",
+      "reason": "True is not false"
+    },
+    {
+      "id": "test_launcher.Shell.test_home_and_map_static_routes",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_home_offline_escaped_label",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_home_settings_local",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_profiles",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_spi_window",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_templates_parse",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_temporary_empty_view",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_ui_image_paths",
+      "status": "PASS",
+      "reason": ""
+    },
+    {
+      "id": "test_launcher.Shell.test_visible_names",
+      "status": "PASS",
+      "reason": ""
+    }
+  ],
+  "summary": {
+    "PASS": 25,
+    "FAIL": 11,
+    "ERROR": 0,
+    "SKIP": 0
+  },
+  "duration_seconds": 0.33,
+  "python": "3.13.5",
+  "input_sha256": {
+    "app.py": "ea890cb63e7db7a9395960cc61d3485bc7866c316dffc3b0ac7d22b205ecb77b",
+    "templates/home.html": "811d4da83185344dabd67f954cdbac019c95e256c3ddf6e66d840339ecac53f9",
+    "templates/map.html": "7e1987c5b02b63e445f794aa5868b14d567c4eead04ba5cd3a52a05bfc4ca829"
+  }
+}

@@ -923,35 +923,39 @@ def home():
     # First-run onboarding on the touchscreen: if the Pi is offline, send the
     # kiosk straight to the Wi-Fi setup screen (unless skipped this boot). Only
     # on localhost, so remote web users are never forced into it.
+    connection = connection_state()
     if (request.remote_addr in ("127.0.0.1", "::1")
-            and connection_state()["type"] is None
+            and connection["type"] is None
             and not session.get("wifi_setup_skipped")):
         return redirect(url_for("setup_wifi"))
-    active_mode = app_state["active_mode"]
-    # Sly runs in a thread, not a service: the dot follows the engine's real state.
-    if active_mode == "cracking" and not raton_engine.crack_state.get("active"):
-        active_mode = None
-        app_state["active_mode"] = None
-    if active_mode == "vigie" and not vigie_monitor.monitor_state.get("active"):
-        active_mode = None
-        app_state["active_mode"] = None
-    # Scoutchi is service-backed: if it stopped on its own, release the active mode.
-    if active_mode == "scoutchi" and not scoutchi_engine.is_active():
-        active_mode = None
-        app_state["active_mode"] = None
-    # Echo is a viewer, not a service — show how many networks are mapped.
-    bssids = set()
-    for c in read_handshakes():
-        gp = os.path.join(HANDSHAKES_DIR, c["file"].replace(".pcap", ".gps.json"))
-        if os.path.exists(gp):
-            bssids.add(c["bssid"].upper())
-    for b in load_wardrive():
-        bssids.add(b.upper())
-    n = len(bssids)
-    echo_count = f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+    try:
+        active_mode = app_state["active_mode"]
+        # Sly runs in a thread, not a service: the dot follows the engine's real state.
+        if active_mode == "cracking" and not raton_engine.crack_state.get("active"):
+            active_mode = None
+        if active_mode == "vigie" and not vigie_monitor.monitor_state.get("active"):
+            active_mode = None
+        # Adjust only the local display value. GET must not clear a shared selection.
+        if active_mode == "scoutchi" and not scoutchi_engine.is_active():
+            active_mode = None
+        # Echo is a viewer, not a service — show how many networks are mapped.
+        bssids = set()
+        for c in read_handshakes():
+            gp = os.path.join(HANDSHAKES_DIR, c["file"].replace(".pcap", ".gps.json"))
+            if os.path.exists(gp):
+                bssids.add(c["bssid"].upper())
+        for b in load_wardrive():
+            bssids.add(b.upper())
+        n = len(bssids)
+        echo_count = f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+        crashed = refresh_crashed()
+    except OSError:
+        # Never pass a partial snapshot to the interactive view. Do not retry
+        # operations, change lifecycle state or present an unavailable count as 0.
+        return render_template("home.html", summary_unavailable=True)
     return render_template("home.html", active=active_mode,
-                           connection=connection_state(), echo_count=echo_count,
-                           crashed=refresh_crashed(), local=_is_local())
+                           connection=connection, echo_count=echo_count,
+                           crashed=crashed, local=_is_local())
 
 HANDSHAKES_DIR = "/etc/pwnagotchi/handshakes"
 
@@ -2737,8 +2741,8 @@ def power(action):
             ["sudo", "-n", "/usr/bin/systemctl", action],
             check=True, capture_output=True, timeout=20,
         )
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError):
+        return ("Power request unconfirmed", 503)
     return ("", 204)
 
 # On Fennec shutdown, stop bettercap so the network is not left under ARP

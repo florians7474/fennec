@@ -1,0 +1,34 @@
+# Fennec Pi 5 · Launcher regression suite
+
+Baseline — florians7474/fennec at d6663cab709f17e407f129c0044f4c6e1fe1d246 (v1.3).
+Use a trusted, disposable local copy. No update, installation on a board, administrator rights or active network is needed for the test run.
+
+## Run
+
+Use Python 3.11+ on Linux with Bash, Jinja2 and Playwright's Python package and a compatible Chromium. Tested here with Jinja2 3.1.6 and Playwright 1.62.0. The optional CHROMIUM_PATH variable selects an installed Chromium binary. The optional JINJA_PYTHON variable selects a Python interpreter with Jinja2 for browser fixture rendering.
+
+From the repository root, use fresh report filenames outside the checkout. The baseline and the 72 original assertions are unchanged. The separate recovery tests supplement them.
+
+    python3 -B qa/pi5/run.py . --group core --out ../core-new.json
+    python3 -B qa/pi5/run.py . --group display --out ../display-new.json
+    python3 -B qa/pi5/compare.py ../core-new.json
+    python3 -B qa/pi5/compare.py ../display-new.json
+    FENNEC_ROOT=. python3 -B qa/pi5/recovery.py
+
+Use --group all when both dependencies are in the same interpreter. Run with a standard desktop Chromium or its headless equivalent. Do not run these tests as root. The tests do not require a Git checkout with write permissions.
+
+## Interpretation
+
+An exit code of 0 means every executed assertion passed. An exit code of 1 means at least one assertion failed. Code 2 from the runner means errors or skips. Review console output for environment or import failures. Compare checks missing and newly failing tests separately. The baseline intentionally records open issues. It is not a waiver, and a baseline match is not a release approval. Fix the underlying requirement or document an explicit decision before changing a policy test.
+
+The core tests parse source and templates. Only the reviewed home function body is extracted for isolated behavior checks. Its decorators and module initialization are excluded, external providers are replaced by test doubles, and no Fennec backend is imported. It is a trusted-code adapter, not a secure sandbox. Future changes to the home function require adapter review. A timeout is injected directly at the display boundary. The original providers may handle individual faults internally. The module-import and lifecycle checks are conservative source heuristics. The original count check flags the old markup. A separate recovery assertion checks for an explicit snapshot caption in rendered HTML.
+
+The display tests intercept requests in offline browser contexts and use rendered fixtures at 480 x 320. Periodic calls are stepped manually. Power actions receive a synthetic HTTP 503. They do not operate the machine. The keyboard runs on plain dummy text fields. The empty viewer uses inert HTML without JavaScript. No device peripherals, real records, radio activity, credentials, or external network services are exercised.
+
+The supplied baseline contains the first run of each group on v1.3. See [the v1.4 review](REVIEW.md) for results and gaps. Existing upstream CI results are separate. No claim is made about complete device behavior, attack features, real data flows or hardware reliability.
+
+## Supplemental probe
+
+    python3 -B qa/pi5/check_imports.py .
+
+This probe only evaluates the direct, unconditional local import statements with dummy modules. It never loads their implementation. It explains the single eager-import policy finding. Do not add its six trials to the suite count.

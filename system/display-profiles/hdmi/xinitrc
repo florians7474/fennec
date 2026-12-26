@@ -1,7 +1,16 @@
 #!/bin/sh
 xset s off -dpms
+# Keep X open on a local error screen if the UI never becomes ready.
+# Returning from startx would expose the underlying login shell.
+url='http://localhost:5000'
+page='data:text/html,%3Cmeta%20name%3Dcolor-scheme%20content%3Ddark%3E%3Ch2%3EFennec%3C/h2%3EHome%20screen%20unavailable.%20%3Ca%20href%3D%22http%3A%2F%2Flocalhost%3A5000%2F%22%3ERetry%3C/a%3E'
 for i in $(seq 1 30); do
-  curl -s -o /dev/null http://localhost:5000 && break
+  if code=$(curl --silent --fail --max-time 2 --output /dev/null --write-out '%{http_code}' "$url"); then
+    # Setup and unlock can redirect.
+    case "$code" in
+      200|302|303) page=$url; break ;;
+    esac
+  fi
   sleep 1
 done
-chromium --kiosk --incognito --noerrdialogs --disable-infobars   --disable-gpu --no-first-run http://localhost:5000
+chromium --kiosk --incognito --noerrdialogs --disable-infobars   --disable-gpu --no-first-run "$page"
