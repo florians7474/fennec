@@ -145,3 +145,16 @@ text-only display, navigation and preview boundaries on synthetic pages.
 No real application, capture, credential database, portal service, radio or
 service command is exercised. The core suite is also wired into CI. Use the
 existing Chromium/Jinja settings for the browser checks.
+
+## Bjorn/Hugin defensive integration corrections (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_bjorn_hugin_integration.py
+    FENNEC_ROOT=. python3 -B qa/pi5/bjorn_hugin_display.py
+
+The 13 isolated checks and 10 offline browser checks cover the five selected
+findings: false start acknowledgement, shared state mutation by a passive
+view, misleading pending control, unavailable versus empty CSV, and invalid
+counters versus zero. All new checks use inert service mocks and neutral
+local data fixtures. The existing external Bjorn application, its installer
+adaptations, and operational modules are untouched. The core suite is wired
+into CI. Use the existing Chromium/Jinja settings for the browser checks.

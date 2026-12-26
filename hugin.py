@@ -19,12 +19,26 @@ OUTPUT_DIR = os.path.join(BJORN_DATA, "output")
 FIXED_COLS = ["MAC Address", "IPs", "Hostnames", "Alive", "Ports"]
 
 
+class CsvRead(list):
+    """List-compatible records with an explicit read-availability flag."""
+    def __init__(self, rows=(), *, available):
+        super().__init__(rows)
+        self.available = available
+
+
+class StatsRead(dict):
+    """Dict-compatible existing counters; unavailable values are not zero."""
+    def __init__(self, values=(), *, available):
+        super().__init__(values)
+        self.available = available
+
+
 def _read_csv(path):
     try:
         with open(path, newline="", encoding="utf-8", errors="replace") as f:
-            return list(csv.DictReader(f))
-    except (FileNotFoundError, OSError):
-        return []
+            return CsvRead(csv.DictReader(f), available=True)
+    except (OSError, csv.Error):
+        return CsvRead(available=False)
 
 
 def _ipkey(ip):
@@ -41,7 +55,8 @@ def read_machines():
     An action cell is empty (not run) or "success_<ts>" / "failed_<ts>".
     """
     machines = []
-    for row in _read_csv(NETKB):
+    rows = _read_csv(NETKB)
+    for row in rows:
         mac = (row.get("MAC Address") or "").strip()
         if not mac or mac == "STANDALONE":
             continue
@@ -74,7 +89,7 @@ def read_machines():
     # surface: candidate modules, then open ports, then IP.
     machines.sort(key=lambda m: (not m["alive"], -m["nb_mods"],
                                  -m["nb_ports"], _ipkey(m["ip"])))
-    return machines
+    return CsvRead(machines, available=getattr(rows, "available", False))
 
 
 # Common port -> service names, enough to label what Bjorn targets.
@@ -138,24 +153,26 @@ def get_machine(mac):
 
 
 def read_stats():
-    """Global counters from livestatus.csv."""
+    """Global counters from livestatus.csv; missing/invalid evidence is unknown."""
     rows = _read_csv(LIVESTATUS)
+    available = getattr(rows, "available", False)
     if not rows:
-        return {}
+        return StatsRead(available=available)
     r = rows[0]
 
     def _int(key):
         try:
-            return int(r.get(key, 0))
+            value = int(r.get(key))
+            return value if value >= 0 else None
         except (ValueError, TypeError):
-            return 0
+            return None
 
-    return {
+    return StatsRead({
         "open_ports": _int("Total Open Ports"),
         "alive": _int("Alive Hosts Count"),
         "known": _int("All Known Hosts Count"),
         "vulns": _int("Vulnerabilities Count"),
-    }
+    }, available=available)
 
 
 # --- File explorer (phase 1, section B) -------------------------------------

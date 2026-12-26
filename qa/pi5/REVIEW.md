@@ -336,3 +336,31 @@ installation, real preview files and radio operations remain unverified.
 Local regression evidence: 225/225 earlier checks plus 18/18 new isolated
 defensive checks and 11/11 offline browser checks (254/254). Browser fixtures
 include 480x320, 640x480 and 1280x720. No live activity is exercised.
+
+## Bjorn/Hugin five selected defensive integration findings
+
+The user explicitly selected the five confirmed findings and excluded the
+three further review observations. The external Bjorn application, installer
+and systemd service files, readiness probe, file permissions and remote
+Hugin lifecycle policy remain unmodified. No network activity, task execution,
+extra automatic start/stop, or retry is introduced. Hugin's existing
+read-only data interpretation is preserved; only availability and unknown
+counter display change.
+
+| Confirmed defect | Defensive correction |
+|---|---|
+| Failed existing Bjorn start calls reported as success | Aggregate existing acknowledgements, preserve the existing command sequence, and report unconfirmed on any failure without claiming ownership or success. |
+| Passive Bjorn view rewrote the selected activity | Read the existing selection, without assigning it from the view. |
+| Start was shown during a selected pending state | Existing Stop control has explicit stop-only intent, including on an inconsistent selection; it cannot start an activity or clear another app's selection. |
+| Unavailable device CSV looked like an empty successful read | List-compatible availability marker and distinct unavailable/empty labels. |
+| Invalid statistics appeared as true zero | Dict-compatible availability marker, invalid or missing individual counters represented as unknown; true zeros preserved. |
+
+If an existing start command only partially succeeds, the selection is not
+reassigned and no success is claimed. The user can explicitly stop the
+observed activity. This is not a new readiness mechanism. The status of
+actual descendant processes and physical Raspberry Pi remain unverified.
+No external program, service, network or real data source was exercised by
+the new tests.
+
+Local regression evidence: 254/254 earlier checks plus 13/13 isolated
+defensive checks and 10/10 offline browser checks (277/277).

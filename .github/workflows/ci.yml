@@ -52,6 +52,9 @@ jobs:
       - name: Verify Mirage defensive observations and preview isolation (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_mirage_safety.py
 
+      - name: Verify Bjorn and Hugin defensive integration (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_bjorn_hugin_integration.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

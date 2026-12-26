@@ -70,18 +70,26 @@
     <a class="filesbtn" href="/hugin/files">Files</a>
   </div>
 
-  <div class="bilan">
-    {% if stats %}
-      <b>{{ stats.alive }}</b> alive<span class="sep">/</span><b>{{ stats.known }}</b> known
-      <span class="sep">·</span><b>{{ stats.open_ports }}</b> open ports
-      <span class="sep">·</span>{% if stats.vulns %}<span class="vuln">{{ stats.vulns }} vulns</span>{% else %}<b>0</b> vulns{% endif %}
+  {% macro counter(value) -%}
+    {% if value is none %}<span title="Unavailable" aria-label="Unavailable">—</span>{% else %}<b>{{ value }}</b>{% endif %}
+  {%- endmacro %}
+  <div class="bilan" role="status">
+    {% if stats.available is defined and not stats.available %}
+      Bjorn statistics unavailable.
+    {% elif stats %}
+      {{ counter(stats.alive) }} alive<span class="sep">/</span>{{ counter(stats.known) }} known
+      <span class="sep">·</span>{{ counter(stats.open_ports) }} open ports
+      <span class="sep">·</span>{% if stats.vulns is none %}{{ counter(stats.vulns) }} vulns{% elif stats.vulns %}<span class="vuln">{{ stats.vulns }} vulns</span>{% else %}<b>0</b> vulns{% endif %}
+      {% if stats.alive is none or stats.known is none or stats.open_ports is none or stats.vulns is none %}<span class="sep">·</span>— unavailable{% endif %}
     {% else %}
-      No Bjorn data yet. Run Bjorn once, then come back.
+      No recorded Bjorn statistics yet.
     {% endif %}
   </div>
 
   <div class="list">
-    {% if machines %}
+    {% if machines.available is defined and not machines.available %}
+      <div class="vide" role="status">Bjorn device data unavailable.</div>
+    {% elif machines %}
       {% for m in machines %}
       <a class="line" href="/hugin/machine/{{ m.mac }}">
         <span class="dot {{ 'up' if m.alive }}"></span>
@@ -98,7 +106,7 @@
       </a>
       {% endfor %}
     {% else %}
-      <div class="vide">No device in Bjorn's results.<br>Run Bjorn on an allowed network first.</div>
+      <div class="vide">No device in Bjorn's results.</div>
     {% endif %}
   </div>
 </body>

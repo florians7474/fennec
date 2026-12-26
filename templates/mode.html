@@ -35,6 +35,8 @@
     .vide { color:#8b949e; font-size:13px; line-height:1.6; max-width:340px; }
     .err { max-width:340px; margin-bottom:12px; padding:8px 12px; background:#2d1518;
            border:1px solid #6e2f36; border-radius:8px; color:#ffa198; font-size:12px; }
+    .bjorn-notice { position:absolute; z-index:2; top:48px; left:12px; right:12px;
+                    margin:4px auto; pointer-events:none; text-align:center; }
     .cadre { position:relative; width:480px; height:272px; overflow:hidden; background:#000; }
     .cadre iframe { position:absolute; top:0; left:0; width:820px; height:465px; border:0;
                     transform:scale(0.5854); transform-origin:top left; }
@@ -55,13 +57,21 @@
     <img class="tete" src="/static/{{ key }}.png" alt="" onerror="this.style.display='none'">
     <div class="title">{{ info.name }}</div>
     <span class="pastille {{ 'on' if active }}"></span>
-    {% if active %}
+    {% if key == 'bjorn' and (active or bjorn_selected) %}
+      <a class="btn stop" href="/toggle/{{ key }}?intent=stop">Stop</a>
+    {% elif active %}
       <a class="btn stop" href="/toggle/{{ key }}">Stop</a>
     {% else %}
       <a class="btn go" href="/toggle/{{ key }}">Start</a>
     {% endif %}
   </div>
 
+  {% if key == 'bjorn' and (bjorn_conflict or (err and (active or starting))) %}
+    <div class="err bjorn-notice" role="alert">
+      {% if err %}{{ err }}{% endif %}
+      {% if bjorn_conflict %}Service state and selection do not match.{% endif %}
+    </div>
+  {% endif %}
   <div class="vue {{ 'plein' if active and url_iframe }}">
     {% if active and url_iframe %}
       <div class="cadre"><iframe id="bjorn-frame" src="{{ url_iframe }}"></iframe></div>

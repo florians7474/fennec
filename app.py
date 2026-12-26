@@ -512,8 +512,13 @@ def _systemctl(action, service):
         return False
 
 def start(mode):
-    for service in SERVICES.get(mode, []):
-        _systemctl("start", service)
+    # Report the outcome of the existing calls without retrying or adding actions.
+    services = SERVICES.get(mode, [])
+    acknowledged = bool(services)
+    for service in services:
+        if _systemctl("start", service) is not True:
+            acknowledged = False
+    return acknowledged
 
 def stop(mode):
     # A missing target or a failed stop must never permit a subsequent action.
@@ -1201,11 +1206,12 @@ def mode(name):
 
     if name == "bjorn":
         active = is_active("bjorn")
-        app_state["active_mode"] = "bjorn" if active else app_state["active_mode"]
+        # A passive GET must never assume ownership of an activity.
+        selected = app_state["active_mode"] == "bjorn"
         # Just after Start the service is "activating" and its web UI isn't up
         # yet, so show a "starting" view that waits for readiness instead of the
         # pre-start screen (which forced a manual home-and-back).
-        starting = (app_state["active_mode"] == "bjorn" and not active
+        starting = (selected and not active
                     and not _is_failed("bjorn"))
         hote = request.host.split(":")[0]
         url_iframe = f"http://{hote}:8000/"
@@ -1213,7 +1219,9 @@ def mode(name):
         reseau_scan = {"type": conn["type"], "name": conn["name"],
                        "sous_reseau": local_subnet()}
         return render_template("mode.html", key=name, info=MODES[name], active=active,
-                               starting=starting, url_ui=None, url_iframe=url_iframe,
+                               starting=starting, bjorn_selected=selected,
+                               bjorn_conflict=active and not selected,
+                               url_ui=None, url_iframe=url_iframe,
                                reseau_scan=reseau_scan, err=request.args.get("err"))
     if name == "mirage":
         active = is_active("fennec-mirage")
@@ -1266,6 +1274,14 @@ def mode(name):
 def toggle(name):
     if name not in MODES:
         return redirect(url_for("home"))
+    if name == "bjorn" and request.args.get("intent") == "stop":
+        # Explicit stop can never fall through to the existing start path.
+        # Preserve a different application's selection.
+        stop(name)
+        if app_state["active_mode"] == name:
+            app_state["active_mode"] = None
+        log_event(name, "info", MODULE_LABEL.get(name, name) + " stopped")
+        return redirect(url_for("mode", name=name))
     if vigie_monitor.monitor_state["active"]:   # another mode starts: stop Sentry monitoring
         vigie_monitor.stop()
     current = app_state["active_mode"]
@@ -1283,7 +1299,12 @@ def toggle(name):
         if current:
             stop(current)
             log_event(current, "info", MODULE_LABEL.get(current, current) + " stopped")
-        start(name)
+        acknowledged = start(name)
+        if name == "bjorn" and acknowledged is not True:
+            # Do not claim a new selection or a successful start on uncertain results.
+            # No extra start/stop calls, retries, or changes to the admission policy.
+            log_event(name, "warn", "Bjorn start not confirmed")
+            return redirect(url_for("mode", name=name, err="Bjorn start not confirmed."))
         app_state["active_mode"] = name
         _failed_seen.discard(name)
         log_event(name, "info", MODULE_LABEL.get(name, name) + " started")
