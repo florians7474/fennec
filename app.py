@@ -439,7 +439,8 @@ def deauth_possible(security, pmf=None):
 _activity_transition = TransitionLock()
 _ACTIVITY_TRANSITIONS = frozenset({
     'toggle', 'mirage_start', 'mirage_stop', 'mirage_deauth_start',
-    'mirage_deauth_stop', 'wps_start', 'wps_stop', 'crack_test', 'crack_stop',
+    'mirage_deauth_stop', 'mirage_portal_apply', 'mirage_portal_upload',
+    'mirage_portal_reset', 'wps_start', 'wps_stop', 'crack_test', 'crack_stop',
     'vigie_monitor_start', 'vigie_monitor_stop', 'vigie_monitor_force', 'vigie_ports',
     'scoutchi_toggle', 'mole_toggle', 'mole_crack', 'mole_relay',
     'hugin_msf_scan', 'hugin_msf_connect', 'hugin_msf_disconnect',
@@ -1216,26 +1217,29 @@ def mode(name):
                                reseau_scan=reseau_scan, err=request.args.get("err"))
     if name == "mirage":
         active = is_active("fennec-mirage")
-        if active:
-            app_state["active_mode"] = "mirage"
+        states = mirage_observations()
+        ap_state = states.get("fennec-mirage.service")
+        deauth_state = states.get("fennec-mirage-deauth.service")
+        uncertain = (ap_state != ("busy" if active else "idle")
+                     or deauth_state not in ("busy", "idle")
+                     or (not active and deauth_state != "idle"))
         cible = None
         try:
             with open("/tmp/fennec-mirage-target", encoding="utf-8") as f:
                 cible = f.readline().strip() or None
         except OSError:
             pass
-        meta = {}
-        try:
-            with open("/tmp/fennec-mirage-meta.json", encoding="utf-8") as f:
-                meta = json.load(f)
-        except (OSError, ValueError):
-            pass
+        observed_meta = mirage_metadata()
+        meta = observed_meta or {}
         deauth_active = is_active("fennec-mirage-deauth")
+        uncertain = uncertain or deauth_state != ("busy" if deauth_active else "idle")
+        if active and not uncertain:
+            app_state["active_mode"] = "mirage"
         ap_iface = current_mirage_ap_iface()
         second = monitor_iface_except(ap_iface)
         # WPA3 with PMF blocks deauthentication, so the action is not offered.
         deauth_wpa3 = not deauth_possible(meta.get("security"), meta.get("pmf"))
-        deauth_avail = active and bool(second) and not deauth_wpa3
+        deauth_avail = active and not uncertain and observed_meta is not None and bool(second) and not deauth_wpa3
         nets = load_whitelist()
         by_bssid, by_ssid = all_securities()
         for r in nets:
@@ -1250,7 +1254,9 @@ def mode(name):
                                active=active, networks=nets, cible=cible,
                                security=meta.get("security"),
                                deauth_active=deauth_active, deauth_avail=deauth_avail,
-                               deauth_wpa3=deauth_wpa3,
+                               deauth_wpa3=deauth_wpa3, uncertain=uncertain,
+                               metadata_unknown=observed_meta is None,
+                               err=request.args.get("err"),
                                portal=mirage_portal_info())
     active = (app_state["active_mode"] == name)
     return render_template("mode.html", key=name, info=MODES[name], active=active,
@@ -1308,6 +1314,38 @@ def _human_bytes(size):
     return f"{size / (1024 * 1024):.1f} MB"
 
 
+def mirage_observations():
+    units = ("fennec-mirage.service", "fennec-mirage-deauth.service")
+    return read_unit_states(units)
+
+
+def mirage_portal_locked():
+    states = mirage_observations()
+    return any(states.get(unit) != "idle" for unit in
+               ("fennec-mirage.service", "fennec-mirage-deauth.service"))
+
+
+def mirage_metadata():
+    """Untrusted optional metadata: malformed records are not valid evidence."""
+    try:
+        with open("/tmp/fennec-mirage-meta.json", encoding="utf-8") as f:
+            value = json.load(f)
+        if not isinstance(value, dict):
+            return None
+        if any(value.get(key) is not None and not isinstance(value[key], str)
+               for key in ("bssid", "security", "pmf")):
+            return None
+        return value
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+
+def mirage_read_response(payload, status=200):
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
 def mirage_portal_info():
     """Small read-only summary of the portal currently served by Mirage."""
     meta = {}
@@ -1333,9 +1371,9 @@ def mirage_portal_info():
         pass
 
     installed = os.path.isfile(os.path.join(MIRAGE_PORTAL_DIR, "index.html"))
-    kind = meta.get("kind") if isinstance(meta, dict) else None
-    label = meta.get("label") if isinstance(meta, dict) else None
-    slug = meta.get("slug") if isinstance(meta, dict) else None
+    meta = meta if isinstance(meta, dict) else {}
+    kind, label, slug = (meta.get(k) if isinstance(meta.get(k), str) else None
+                         for k in ("kind", "label", "slug"))
     if kind == "builtin" and slug in MIRAGE_PORTAL_LABELS:
         label = MIRAGE_PORTAL_LABELS[slug]
     if not label:
@@ -1375,7 +1413,7 @@ def mirage_portal_page():
         "mirage_portal.html",
         portal=portal,
         library=mirage_portal_catalog(portal.get("slug")),
-        active=is_active("fennec-mirage"),
+        active=mirage_portal_locked(),
         ok=request.args.get("ok"),
         err=request.args.get("err"),
     )
@@ -1383,7 +1421,7 @@ def mirage_portal_page():
 
 @app.route("/mirage/portal/apply/<slug>", methods=["POST"])
 def mirage_portal_apply(slug):
-    if is_active("fennec-mirage"):
+    if is_active("fennec-mirage") or mirage_portal_locked():
         return redirect(url_for("mirage_portal_page",
                                 err="Stop Mirage before changing the portal."))
     if slug not in MIRAGE_PORTAL_LABELS:
@@ -1403,7 +1441,7 @@ def mirage_portal_apply(slug):
 
 @app.route("/mirage/portal/upload", methods=["POST"])
 def mirage_portal_upload():
-    if is_active("fennec-mirage"):
+    if is_active("fennec-mirage") or mirage_portal_locked():
         return redirect(url_for("mirage_portal_page",
                                 err="Stop Mirage before replacing the portal."))
 
@@ -1439,7 +1477,7 @@ def mirage_portal_upload():
 
 @app.route("/mirage/portal/reset", methods=["POST"])
 def mirage_portal_reset():
-    if is_active("fennec-mirage"):
+    if is_active("fennec-mirage") or mirage_portal_locked():
         return redirect(url_for("mirage_portal_page",
                                 err="Stop Mirage before restoring the portal."))
     try:
@@ -1461,6 +1499,30 @@ def mirage_portal_preview():
                            portal=mirage_portal_info())
 
 
+def mirage_preview_headers(response, prefix):
+    """The preview is untrusted content, not part of the launcher origin."""
+    # Limit CSP source syntax to a valid HTTP(S) host. Ignore unsafe Host values.
+    from urllib.parse import urlsplit
+    source = "'none'"
+    try:
+        origin = urlsplit(request.host_url)
+        if (origin.scheme in ("http", "https")
+                and re.fullmatch(r"[A-Za-z0-9.\-:\[\]]+", origin.netloc)):
+            source = origin.scheme + "://" + origin.netloc + prefix
+    except ValueError:
+        pass
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src " + (source + " data:" if source != "'none'" else source) + "; "
+        "script-src 'none'; connect-src 'none'; form-action 'none'; "
+        "object-src 'none'; base-uri 'none'; frame-src 'none'; "
+        "frame-ancestors 'self'; sandbox;"
+    )
+    return response
+
+
 @app.route("/mirage/portal/content/")
 @app.route("/mirage/portal/content/<path:relpath>")
 def mirage_portal_content(relpath="index.html"):
@@ -1468,14 +1530,7 @@ def mirage_portal_content(relpath="index.html"):
     if not mirage_portal_info()["installed"]:
         abort(404)
     response = send_from_directory(MIRAGE_PORTAL_DIR, relpath)
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self' data:; "
-        "script-src 'none'; connect-src 'none'; form-action 'none'; "
-        "object-src 'none'; base-uri 'none'; frame-ancestors 'self';"
-    )
-    return response
+    return mirage_preview_headers(response, "/mirage/portal/content/")
 
 
 @app.route("/mirage/portal/preview/<slug>")
@@ -1499,14 +1554,7 @@ def mirage_portal_library_content(slug, relpath="index.html"):
     if not os.path.isfile(os.path.join(directory, "index.html")):
         abort(404)
     response = send_from_directory(directory, relpath)
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self' data:; "
-        "script-src 'none'; connect-src 'none'; form-action 'none'; "
-        "object-src 'none'; base-uri 'none'; frame-ancestors 'self';"
-    )
-    return response
+    return mirage_preview_headers(response, "/mirage/portal/library/" + slug + "/")
 
 
 @app.route("/mirage/portal/template.zip")
@@ -1560,8 +1608,10 @@ def mirage_start(bssid):
 
 @app.route("/mirage/stop")
 def mirage_stop():
-    _systemctl("stop", "fennec-mirage-deauth")
-    _systemctl("stop", "fennec-mirage")
+    deauth_ok = _systemctl("stop", "fennec-mirage-deauth")
+    ap_ok = _systemctl("stop", "fennec-mirage")
+    if not (deauth_ok and ap_ok) or mirage_portal_locked():
+        return redirect(url_for("mode", name="mirage", err="stop_unconfirmed"))
     if app_state["active_mode"] == "mirage":
         app_state["active_mode"] = None
     return redirect(url_for("mode", name="mirage"))
@@ -1581,11 +1631,9 @@ def mirage_deauth_start():
     iface = monitor_iface_except(current_mirage_ap_iface())
     if not iface:
         return redirect(url_for("mode", name="mirage"))
-    try:
-        with open("/tmp/fennec-mirage-meta.json", encoding="utf-8") as f:
-            meta = json.load(f)
-    except (OSError, ValueError):
-        meta = {}
+    meta = mirage_metadata()
+    if meta is None:
+        return redirect(url_for("mode", name="mirage", err="metadata_unknown"))
     if not deauth_possible(meta.get("security"), meta.get("pmf")):
         return redirect(url_for("mode", name="mirage"))
     # The deauth also forces the target's clients to reconnect, which yields a
@@ -1609,7 +1657,9 @@ def mirage_deauth_start():
 
 @app.route("/mirage/deauth/stop")
 def mirage_deauth_stop():
-    _systemctl("stop", "fennec-mirage-deauth")
+    if (not _systemctl("stop", "fennec-mirage-deauth")
+            or mirage_observations().get("fennec-mirage-deauth.service") != "idle"):
+        return redirect(url_for("mode", name="mirage", err="deauth_stop_unconfirmed"))
     return redirect(url_for("mode", name="mirage"))
 
 @app.route("/mirage/handshake")
@@ -1619,19 +1669,17 @@ def mirage_handshake():
     try:
         with open("/tmp/fennec-mirage-target", encoding="utf-8") as f:
             ssid = f.readline().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         pass
-    try:
-        with open("/tmp/fennec-mirage-meta.json", encoding="utf-8") as f:
-            meta = json.load(f)
-    except (OSError, ValueError):
-        meta = {}
+    meta = mirage_metadata()
+    if not ssid or meta is None:
+        return mirage_read_response({"error": "Status unavailable"}, 503)
     fname = mirage_hs_filename(ssid, meta.get("bssid"))
     if not fname:
-        return jsonify({"captured": False})
+        return mirage_read_response({"error": "Status unavailable"}, 503)
     path = os.path.join(HANDSHAKES_DIR, fname)
     captured = os.path.isfile(path) and capture_has_handshake(fname)
-    return jsonify({"captured": bool(captured)})
+    return mirage_read_response({"captured": bool(captured)})
 
 @app.route("/mirage/clients")
 def mirage_clients():
@@ -1644,9 +1692,9 @@ def mirage_clients():
                 if len(p) >= 4:
                     clients.append({"mac": p[1], "ip": p[2],
                                     "name": "" if p[3] == "*" else p[3]})
-    except OSError:
-        pass
-    return jsonify(clients)
+    except (OSError, UnicodeError):
+        return mirage_read_response({"error": "Status unavailable"}, 503)
+    return mirage_read_response(clients)
 
 @app.route("/mirage/credentials")
 def mirage_credentials():
@@ -1657,25 +1705,20 @@ def mirage_credentials():
     try:
         with open("/tmp/fennec-mirage-target", encoding="utf-8") as f:
             essid = f.readline().strip() or None
-    except OSError:
+    except (OSError, UnicodeError):
         pass
+    if not essid:
+        return mirage_read_response({"error": "Status unavailable"}, 503)
     credentials = []
+    conn = None
     try:
-        conn = sqlite3.connect("/opt/fennec-mirage/credentials.db")
+        conn = sqlite3.connect("file:/opt/fennec-mirage/credentials.db?mode=ro", uri=True)
         cursor = conn.cursor()
-        try:
-            cursor.execute(
-                "SELECT id, timestamp, username, password FROM credentials "
-                "WHERE essid = ? ORDER BY id DESC LIMIT 10", (essid,)
-            )
-            rows = cursor.fetchall()
-        except sqlite3.OperationalError:
-            # Database predates the essid column (portal not redeployed yet).
-            cursor.execute(
-                "SELECT id, timestamp, username, password "
-                "FROM credentials ORDER BY id DESC LIMIT 10"
-            )
-            rows = cursor.fetchall()
+        cursor.execute(
+            "SELECT id, timestamp, username, password FROM credentials "
+            "WHERE essid = ? ORDER BY id DESC LIMIT 10", (essid,)
+        )
+        rows = cursor.fetchall()
         for row in rows:
             credentials.append({
                 "id": row[0],
@@ -1683,10 +1726,12 @@ def mirage_credentials():
                 "username": row[2] or "",
                 "password": row[3] or ""
             })
-        conn.close()
-    except Exception:
-        pass
-    return jsonify(credentials)
+    except (sqlite3.Error, OSError, TypeError, IndexError, UnicodeError):
+        return mirage_read_response({"error": "Status unavailable"}, 503)
+    finally:
+        if conn is not None:
+            conn.close()
+    return mirage_read_response(credentials)
 
 @app.route("/cracking/test/<bssid>")
 def crack_test(bssid):

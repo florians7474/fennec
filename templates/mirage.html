@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ info.name }}</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3;
       display:flex; flex-direction:column;
@@ -58,6 +58,10 @@
     .btn.disabled { background:#21262d; color:#5a6673; }
     .dstate { font-size:11px; color:#8b949e; }
     .dstate.on { color:#da3633; font-weight:700; }
+    .back, .btn.stop { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; }
+    a:focus-visible { outline:2px solid #01f994; outline-offset:1px; }
+    .notice { margin-bottom:10px; font-size:12px; color:#e3b341; overflow-wrap:anywhere; }
+    .cli .cip { max-width:65%; overflow-wrap:anywhere; }
   </style>
 </head>
 <body>
@@ -65,7 +69,10 @@
     <a class="back" href="/">&larr;</a>
     <img class="tete" src="/static/{{ key }}.png" alt="" onerror="this.style.display='none'">
     <div class="title">{{ info.name }}</div>
-    {% if not active %}
+    {% if uncertain %}
+      <a class="btn portal" href="/mirage/portal">Portal</a>
+      <a class="btn stop" href="/mirage/stop">Stop</a>
+    {% elif not active %}
       <a class="btn portal" href="/mirage/portal">Portal</a>
     {% else %}
       <span class="pastille on"></span>
@@ -74,28 +81,38 @@
   </div>
 
   <div class="vue">
-    {% if active and cible %}
+    {% if err == "stop_unconfirmed" or err == "deauth_stop_unconfirmed" %}
+      <div class="notice" role="alert">Stop unconfirmed. Verify the activity state.</div>
+    {% elif err == "metadata_unknown" %}
+      <div class="notice" role="alert">Target metadata unavailable.</div>
+    {% endif %}
+    {% if uncertain %}
+      <div class="notice" role="status">Activity state unknown. No new activity should start until it is confirmed.</div>
+    {% endif %}
+    {% if active and not uncertain and cible %}
       <div class="cloned">Cloning <b>{{ cible }}</b></div>
       <div class="portal-line">Portal · <b>{{ portal.label }}</b></div>
     {% endif %}
 
-    {% if active %}
+    {% if active and not uncertain %}
       <div class="clients">
-        <div class="clients-head">Connected <span id="ccount">0</span></div>
+        <div class="clients-head">Connected <span id="ccount">—</span></div>
         <div id="clist"></div>
-        <div class="cempty" id="cempty">No client connected yet.</div>
+        <div class="cempty" id="cempty">Waiting for status…</div>
       </div>
 
       <div class="clients" style="margin-top:10px;">
-        <div class="clients-head">Captured passwords <span id="pcount">0</span></div>
+        <div class="clients-head">Captured passwords <span id="pcount">—</span></div>
         <div id="plist"></div>
-        <div class="cempty" id="pempty">No passwords captured yet.</div>
+        <div class="cempty" id="pempty">Waiting for status…</div>
       </div>
 
       <div class="deauth">
         {% if deauth_active %}
           <a class="btn stop" href="/mirage/deauth/stop">Stop deauth</a>
           <span class="dstate on">Deauth running on target</span>
+        {% elif metadata_unknown %}
+          <span class="dstate">Target metadata unavailable</span>
         {% elif deauth_wpa3 %}
           <span class="dstate">Deauth not possible on this target (WPA3/PMF)</span>
         {% elif deauth_avail %}
@@ -109,8 +126,8 @@
 
       <div class="clients" style="margin-top:10px;">
         <div class="clients-head">Handshake for Sly</div>
-        <div class="cempty" id="hsstate">No handshake yet.</div>
-        <div class="cempty" id="hshint">Run deauth to force a reconnection and capture one.</div>
+        <div class="cempty" id="hsstate" role="status">Waiting for status…</div>
+        <div class="cempty" id="hshint" style="display:none">Run deauth to force a reconnection and capture one.</div>
       </div>
 
       <div class="listtitle">Allowed networks</div>
@@ -131,7 +148,9 @@
               <div class="rsec {{ 'ok' if r.deauthable else 'no' }}">{{ r.security }} · {{ 'deauth ok' if r.deauthable else 'no deauth' }}</div>
             {% endif %}
           </div>
-          {% if active and cible == r.name %}
+          {% if uncertain %}
+            <span class="tag">State unknown</span>
+          {% elif active and cible == r.name %}
             <span class="tag">cloning</span>
           {% else %}
             <a class="btn clone" href="/mirage/start/{{ r.bssid }}">Clone</a>
@@ -140,79 +159,88 @@
       {% endfor %}
     {% endif %}
   </div>
-  {% if active %}
+  {% if active and not uncertain %}
   <script>
     (function () {
-      function esc(s) {
-        return String(s).replace(/[&<>"]/g, function (c) {
-          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-        });
+      const pending = new Set();
+      async function readStatus(url, validate, render, unavailable) {
+        if(pending.has(url) || document.hidden) return;
+        pending.add(url);
+        const controller = new AbortController();
+        let deadline;
+        try {
+          const read = fetch(url, {cache:'no-store', signal:controller.signal}).then(response => {
+            if(!response.ok) throw Error('HTTP error');
+            return response.json();
+          });
+          const timeout = new Promise((_,reject) => {
+            deadline = setTimeout(() => { controller.abort(); reject(Error('Timeout')); }, 6000);
+          });
+          const data = await Promise.race([read,timeout]);
+          if(!validate(data)) throw Error('Invalid response');
+          render(data);
+        } catch(_) {
+          unavailable();
+        } finally {
+          clearTimeout(deadline);
+          pending.delete(url);
+        }
       }
-
+      function row(left,right) {
+        const div=document.createElement('div'), label=document.createElement('span'), value=document.createElement('span');
+        div.className='cli'; label.className='cn'; value.className='cip';
+        label.textContent=left; value.textContent=right;
+        div.append(label,value); return div;
+      }
+      function listUnavailable(list,count,empty) {
+        list.replaceChildren(); count.textContent='—';
+        empty.textContent='Status unavailable'; empty.style.display='block';
+      }
+      function records(data) {
+        return Array.isArray(data) && data.every(item => item && typeof item === 'object' && !Array.isArray(item));
+      }
       function refreshClients() {
-        var list = document.getElementById('clist');
-        var count = document.getElementById('ccount');
-        var empty = document.getElementById('cempty');
-        if (!list) return;
-
-        fetch('/mirage/clients', { cache: 'no-store' })
-          .then(function (r) { return r.json(); })
-          .then(function (clients) {
-            count.textContent = clients.length;
-            empty.style.display = clients.length ? 'none' : 'block';
-            list.innerHTML = clients.map(function (c) {
-              return '<div class="cli"><span class="cn">' +
-                     esc(c.name || c.mac) + '</span><span class="cip">' +
-                     esc(c.ip) + '</span></div>';
-            }).join('');
-          })
-          .catch(function () {});
+        const list=document.getElementById('clist'), count=document.getElementById('ccount'), empty=document.getElementById('cempty');
+        if(!list) return;
+        readStatus('/mirage/clients', data => records(data) && data.every(c =>
+          typeof c.mac==='string' && typeof c.name==='string' && typeof c.ip==='string'), clients => {
+          count.textContent=String(clients.length);
+          empty.textContent='No client connected yet.'; empty.style.display=clients.length?'none':'block';
+          list.replaceChildren(...clients.map(c=>row(c.name||c.mac,c.ip)));
+        },()=>listUnavailable(list,count,empty));
       }
-
       function refreshPasswords() {
-        var count = document.getElementById('pcount');
-        var list = document.getElementById('plist');
-        var empty = document.getElementById('pempty');
-        if (!list) return;
-
-        fetch('/mirage/credentials', { cache: 'no-store' })
-          .then(function (r) { return r.json(); })
-          .then(function (captures) {
-            count.textContent = captures.length;
-            empty.style.display = captures.length ? 'none' : 'block';
-            list.innerHTML = captures.map(function (c) {
-              var time = '';
-              if (c.timestamp) {
-                var d = new Date(c.timestamp);
-                if (!isNaN(d.getTime())) {
-                  time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                }
-              }
-              return '<div class="cli"><span class="cn">Password captured</span>' +
-                     '<span class="cip">' + esc(c.password || c.password || '••••••••') + (time ? ' · ' + esc(time) : '') + '</span></div>';
-            }).join('');
-          })
-          .catch(function () {});
-      }
-
-      function refreshHandshake() {
-        var state = document.getElementById('hsstate');
-        var hint = document.getElementById('hshint');
-        if (!state) return;
-        fetch('/mirage/handshake', { cache: 'no-store' })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            if (d.captured) {
-              state.textContent = 'Handshake available — crack it in Sly.';
-              state.style.color = '#2ea043';
-              if (hint) hint.style.display = 'none';
-            } else {
-              state.textContent = 'No handshake yet.';
-              state.style.color = '';
-              if (hint) hint.style.display = 'block';
+        const count=document.getElementById('pcount'), list=document.getElementById('plist'), empty=document.getElementById('pempty');
+        if(!list) return;
+        readStatus('/mirage/credentials', data => records(data) && data.every(c=>typeof c.password==='string'), captures => {
+          count.textContent=String(captures.length);
+          empty.textContent='No passwords captured yet.'; empty.style.display=captures.length?'none':'block';
+          list.replaceChildren(...captures.map(c=>{
+            let time='';
+            if(c.timestamp){
+              const d=new Date(c.timestamp);
+              if(!isNaN(d.getTime()))time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
             }
-          })
-          .catch(function () {});
+            return row('Password captured',(c.password||'••••••••')+(time?' · '+time:''));
+          }));
+        },()=>listUnavailable(list,count,empty));
+      }
+      function refreshHandshake() {
+        const state=document.getElementById('hsstate'), hint=document.getElementById('hshint');
+        if(!state)return;
+        readStatus('/mirage/handshake', data=>data && typeof data.captured==='boolean', d=>{
+          if(d.captured){
+            state.textContent='Handshake available — crack it in Sly.';
+            state.style.color='#2ea043';
+            if(hint)hint.style.display='none';
+          }else{
+            state.textContent='No handshake yet.';state.style.color='';
+            if(hint)hint.style.display='block';
+          }
+        },()=>{
+          state.textContent='Status unavailable';state.style.color='';
+          if(hint)hint.style.display='none';
+        });
       }
 
       refreshClients();

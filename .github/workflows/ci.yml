@@ -49,6 +49,9 @@ jobs:
       - name: Verify Sly defensive status and session history (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_sly_safety.py
 
+      - name: Verify Mirage defensive observations and preview isolation (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_mirage_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

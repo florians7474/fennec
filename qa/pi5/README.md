@@ -132,3 +132,16 @@ They never import the live application, interact with actual records, invoke
 service commands or exercise the operational engine or export workflow.
 The core tests are also wired into CI. Use the existing Chromium and Jinja
 options for the display tests.
+
+## Mirage defensive state and preview checks (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_mirage_safety.py
+    FENNEC_ROOT=. python3 -B qa/pi5/mirage_display.py
+
+The 18 isolated tests cover unknown local state, stop acknowledgement, invalid
+metadata, denied unscoped legacy reads, no-store responses and preview security
+headers. The 11 browser fixtures check read errors, deadlines, late responses,
+text-only display, navigation and preview boundaries on synthetic pages.
+No real application, capture, credential database, portal service, radio or
+service command is exercised. The core suite is also wired into CI. Use the
+existing Chromium/Jinja settings for the browser checks.

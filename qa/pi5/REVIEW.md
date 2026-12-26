@@ -300,3 +300,39 @@ Local regression evidence: 192/192 previously established checks plus
 17/17 new isolated defensive-state/history checks and 16/16 new offline
 browser checks (225/225). The UI fixtures cover 480x320, 640x480 and
 1280x720. No live engine or radio activity was exercised.
+
+## Mirage defensive-only regression follow-up
+
+Scope: existing launcher views, protective admission for existing portal-edit
+requests, read-only local observations and stop acknowledgement, metadata
+validation, failure reporting and preview isolation. No operating portal,
+network/radio program, theme, capture mechanism, database schema, storage
+or retention policy is modified. No session history, new collection path,
+new action, automatic start/stop retry or demonstration mode is introduced.
+The existing scoped data query and successful-view field mapping are retained.
+
+| Defect | Correction |
+|---|---|
+| Stop command failure could clear the selected activity | Only clear after successful existing commands and observed idle state; show explicit unconfirmed status otherwise. |
+| Unknown service state could look idle | Neutral unknown display; preserve explicit stop and read-only portal access. No new activity controls on that view. |
+| Existing portal changes could race a lifecycle transition | Serialize those requests and require confirmed idle observations of both local service units. |
+| Invalid metadata could crash the display or be treated as valid | Check shape and field types; reject malformed metadata; do not make operational changes based on it. |
+| Missing/unavailable read could be misreported as empty | Return unavailable when local source evidence is missing; clear stale displays on errors. |
+| HTTP errors, overlapping reads and delayed replies | Validate existing status responses, bound requests, ignore expired replies; no extra retries. |
+| Unscoped legacy credential-read fallback | Reject reads if the existing network context cannot be established; do not delete, migrate, expose or rewrite legacy data. |
+| Sensitive response cache | No-store on existing status reads. Existing storage is unchanged. |
+| Preview content could request unrelated application resources | Browser sandbox on content responses and scope resource policy to the preview subtree. The operational portal is unchanged. |
+| Fixed viewport and small back/stop controls | Preserve original layout; responsive viewport, accessible defensive navigation. |
+
+The old legacy database fallback that could display records from other
+contexts is deliberately refused; an older schema without network association
+cannot be read via this contextual view. Legacy files are retained unchanged.
+The preview sandbox is not a guarantee of full application isolation; the
+offline browser fixture verifies local CSS, denial of an unrelated resource
+and blocked scripting only. Observed inactive systemd units are not proof of
+all descendants' exit. The actual Raspberry Pi, live data flow, portal
+installation, real preview files and radio operations remain unverified.
+
+Local regression evidence: 225/225 earlier checks plus 18/18 new isolated
+defensive checks and 11/11 offline browser checks (254/254). Browser fixtures
+include 480x320, 640x480 and 1280x720. No live activity is exercised.

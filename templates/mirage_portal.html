@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mirage · Portal</title>
   <style>
     *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-    html,body{margin:0;width:480px;height:320px;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0d1117;color:#e6edf3;display:flex;flex-direction:column}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0d1117;color:#e6edf3;display:flex;flex-direction:column}
     .top{height:48px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 12px;background:#161b22;border-bottom:1px solid #30363d}
     .back{color:#e6edf3;text-decoration:none;font-size:24px;padding:2px 8px}
     .icon{width:28px;height:28px}.title{font-size:16px;font-weight:700;flex:1}
@@ -36,6 +36,8 @@
     .active-tag{font-size:11px;font-weight:700;color:#f0689b;padding:7px 2px}
     .na{font-size:11px;color:#8b949e;padding:7px 2px}
     form.inline{display:inline}
+    .back{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
+    .back:focus-visible{outline:2px solid #01f994;outline-offset:1px}
   </style>
 </head>
 <body>
@@ -58,7 +60,7 @@
         <a class="btn dark" href="/mirage/portal/preview">Preview</a>
       </div>
       {% if active %}
-        <div class="locked">Stop Mirage before changing the portal.</div>
+        <div class="locked">Mirage must be confirmed stopped before changing the portal.</div>
       {% endif %}
     </div>
 
@@ -90,7 +92,7 @@
     <div class="label">Custom portal</div>
     <div class="card">
       {% if active %}
-        <div class="locked">Stop Mirage before uploading a custom portal.</div>
+        <div class="locked">Mirage must be confirmed stopped before uploading a custom portal.</div>
       {% else %}
         <form class="upload" action="/mirage/portal/upload" method="post" enctype="multipart/form-data">
           <label class="filepick">
