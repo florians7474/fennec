@@ -13,14 +13,14 @@ defs={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
 def calls(n):
     return [ast.unparse(c.func) for c in ast.walk(n) if isinstance(c,ast.Call)]
 NAMES=["Scoutchi","Echo","Sly","Mirage","Bjorn","Hugin","Sentry","Mole"]
-def home(offline=False,skip=False,trouble=None,active=None):
+def home(offline=False,skip=False,trouble=None,active=None,vigie_state=False):
     """Run the reviewed display function in isolation with inert collaborators.
     Stop for review if a future version introduces unexpected calls or attributes.
     This is a test adapter, not a sandbox for hostile code."""
     fn=ast.parse(ast.unparse(defs["home"])).body[0]
     fn.decorator_list=[]
     allowed={"connection_state","session.get","redirect","url_for","raton_engine.activity_observation",
-      "vigie_monitor.monitor_state.get","scoutchi_engine.is_active","set","read_handshakes",
+      "vigie_monitor.activity_observation","scoutchi_engine.is_active","set","read_handshakes",
       "os.path.join","os.path.exists","bssids.add","load_wardrive","len","str","getattr","render_template",
       "refresh_crashed","_is_local","c['file'].replace","c['bssid'].upper","b.upper"}
     unknown=set(calls(fn))-allowed
@@ -34,7 +34,7 @@ def home(offline=False,skip=False,trouble=None,active=None):
         url_for=lambda page:page,redirect=lambda page:{"page":page},refresh_crashed=Mock(return_value=set()),
         read_handshakes=Mock(return_value=[]),load_wardrive=Mock(return_value={}),
         scoutchi_engine=SimpleNamespace(is_active=Mock(return_value=False)),
-        raton_engine=SimpleNamespace(activity_observation=Mock(return_value=False),crack_state={}),vigie_monitor=SimpleNamespace(monitor_state={}),
+        raton_engine=SimpleNamespace(activity_observation=Mock(return_value=False),crack_state={}),vigie_monitor=SimpleNamespace(activity_observation=Mock(return_value=vigie_state),monitor_state={}),
         __builtins__={"len":len,"str":str,"set":set,"getattr":getattr,"Exception":Exception,"OSError":OSError,"TimeoutError":TimeoutError})
     if trouble:
         env[trouble].side_effect=TimeoutError("synthetic: optional source unavailable")

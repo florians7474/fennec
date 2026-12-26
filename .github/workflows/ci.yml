@@ -58,6 +58,9 @@ jobs:
       - name: Verify Hugin defensive reporting and local persistence (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_hugin_safety.py
 
+      - name: Verify Sentry defensive states and local persistence (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_sentry_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

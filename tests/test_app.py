@@ -110,7 +110,8 @@ def test_device_sort_order(monkeypatch):
     monkeypatch.setattr(app, "local_ip", lambda: "192.168.1.122")
     monkeypatch.setattr(app, "passerelle_ip", lambda: "192.168.1.254")
     monkeypatch.setattr(app, "load_mine", lambda: ["BB:BB:BB:BB:BB:BB"])
-    monkeypatch.setattr(app, "custom_name", lambda mac: None)
+    monkeypatch.setattr(app, "network_id", lambda: "fixture-network")
+    monkeypatch.setattr(app, "custom_name", lambda mac, **kw: None)
     order = [d["ip"] for d in app.vigie_devices()]
     assert order == ["192.168.1.254", "192.168.1.122", "192.168.1.40", "192.168.1.50"]
 

@@ -174,3 +174,17 @@ password display is intentionally unchanged. The backend tests are wired into
 CI. Browser fixtures use the existing Chromium/Jinja settings, synthetic
 records and intercepted requests; no operational engine or external service
 is exercised.
+
+## Sentry defensive states, attribution boundaries and existing local data
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_sentry_safety.py
+    FENNEC_ROOT=. python3 -B qa/pi5/sentry_display.py
+
+The 27 isolated backend tests and 15 offline browser tests use only mocked
+process outcomes, synthetic local JSON files, neutral display data and
+intercepted API requests. They cover unknown lifecycle states, stop
+acknowledgement, discovery admission, failed observations, private atomic
+writes, malformed data, concurrent metadata edits, deny-only cache/context
+checks, failed local edits, historical indicators and responsive navigation.
+Nothing runs a real scan, monitor, remote connection or DNS action.
+The backend suite is included in CI.

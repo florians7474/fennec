@@ -30,6 +30,7 @@ monitor_state = {
 
 _proc = None
 _thread = None
+_launch_failed = False
 _lock = threading.Lock()
 _force_dns = False   # "Force DNS": DoT/DoH blocked to flush out hardened devices
 
@@ -130,22 +131,47 @@ def _process(line):
 
 
 def _read(proc):
-    for line in iter(proc.stdout.readline, ""):
-        line = line.rstrip("\n")
-        if not line:
-            continue
-        monitor_state["raw"].append(line)
-        try:
-            _process(line)
-        except Exception:
-            pass
+    try:
+        for line in iter(proc.stdout.readline, ""):
+            line = line.rstrip("\n")
+            if not line:
+                continue
+            monitor_state["raw"].append(line)
+            try:
+                _process(line)
+            except Exception:
+                pass
+    finally:
+        # EOF is not an acknowledgement that all activity/resources stopped.
+        with _lock:
+            if _proc is proc and monitor_state["active"] is True:
+                monitor_state["active"] = None
+
+
+def activity_observation():
+    """True: local process observed; False: known idle; None: unconfirmed."""
+    with _lock:
+        state = monitor_state["active"]
+        if state is True:
+            try:
+                if _proc is None or _proc.poll() is not None:
+                    return None
+            except Exception:
+                return None
+        return state
 
 
 def start(prefix=None):
-    """Start the script (bettercap + tshark) and the reader thread."""
-    global _proc, _thread
-    if monitor_state["active"]:
+    """Existing start path; never accept an unconfirmed preceding state."""
+    global _proc, _thread, _force_dns, _launch_failed
+    state = activity_observation()
+    if state is True:
         return True
+    if state is not False:
+        return False
+    with _lock:
+        monitor_state["active"] = None
+        _launch_failed = False
     try:
         _proc = subprocess.Popen(
             ["sudo", "-n", "/usr/local/bin/fennec-monitor"],
@@ -155,8 +181,23 @@ def start(prefix=None):
         )
     except Exception:
         _proc = None
+        with _lock:
+            # The launch returned no process. Require explicit stop to release
+            # the existing admission reservation; do not silently retry.
+            _launch_failed = True
+            monitor_state["active"] = None
         return False
-    global _force_dns
+    try:
+        if _proc.poll() is not None:
+            with _lock:
+                monitor_state["active"] = None
+                _force_dns = None
+            return False
+    except Exception:
+        with _lock:
+            monitor_state["active"] = None
+            _force_dns = None
+        return False
     _force_dns = False
     with _lock:
         monitor_state["active"] = True
@@ -164,49 +205,72 @@ def start(prefix=None):
         monitor_state["hosts"] = {}
         _vpn.clear()
         monitor_state["raw"].clear()
-    _thread = threading.Thread(target=_read, args=(_proc,), daemon=True)
-    _thread.start()
-    return True
+    try:
+        _thread = threading.Thread(target=_read, args=(_proc,), daemon=True)
+        _thread.start()
+    except Exception:
+        with _lock:
+            monitor_state["active"] = None
+        return False
+    return activity_observation() is True
 
 
 def stop():
-    """Stop bettercap + tshark cleanly (the whole process group)."""
-    global _proc
+    """Keep the existing termination sequence; acknowledge only observed exit."""
+    global _proc, _force_dns, _launch_failed
     p = _proc
-    if p and p.poll() is None:
-        try:
+    if p is None:
+        with _lock:
+            if _launch_failed:
+                # The serialized start call failed before returning a process.
+                _launch_failed = False
+                monitor_state["active"] = False
+                _force_dns = False
+                return True
+            return monitor_state["active"] is False
+    confirmed = False
+    with _lock:
+        monitor_state["active"] = None
+    try:
+        if p.poll() is None:
             os.killpg(os.getpgid(p.pid), signal.SIGTERM)
             try:
                 p.wait(timeout=5)
+                # A normal or TERM exit is local evidence, not proof of every
+                # descendant or network cleanup. Forced/failed exits stay unknown.
+                confirmed = p.poll() in (0, -signal.SIGTERM, 128 + signal.SIGTERM)
             except Exception:
                 os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            p.terminate()
         except Exception:
-            try:
-                p.terminate()
-            except Exception:
-                pass
-    _proc = None
-    global _force_dns
-    _force_dns = False   # the monitor script clears the block when it exits
+            pass
     with _lock:
-        monitor_state["active"] = False
+        if confirmed:
+            _proc = None
+            monitor_state["active"] = False
+            _force_dns = False
+        else:
+            monitor_state["active"] = None
+            _force_dns = None
+    return confirmed
 
 
 def force_dns(active):
-    """Toggle 'Force DNS' (block DoT/DoH) via the sudo helper. Only meaningful
-    while the Watch is running (the block sits on the MITM-forwarded traffic)."""
+    """Existing helper; do not report the requested state on a failed call."""
     global _force_dns
-    if not monitor_state["active"]:
-        return False
+    if activity_observation() is not True:
+        return None
     try:
-        subprocess.run(
+        result = subprocess.run(
             ["sudo", "-n", "/usr/local/bin/fennec-dns-force",
              "on" if active else "off"],
             timeout=10,
         )
-        _force_dns = bool(active)
+        _force_dns = bool(active) if result.returncode == 0 else None
     except Exception:
-        pass
+        _force_dns = None
     return _force_dns
 
 
@@ -237,5 +301,6 @@ def snapshot():
         hosts = {ip: [k for k, _ in sorted(d.items(), key=lambda kv: kv[1], reverse=True)]
                  for ip, d in monitor_state["hosts"].items()}
         raw = list(monitor_state["raw"])[-60:]
-    return {"active": monitor_state["active"], "force": _force_dns,
+    active = activity_observation()
+    return {"active": active, "force": _force_dns if active is True else (False if active is False else None),
             "hosts": hosts, "raw": raw}

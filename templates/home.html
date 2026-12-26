@@ -264,10 +264,11 @@
 
     <div class="page">
 
-      <a class="app {{ 'on' if active=='vigie' }}" href="/vigie">
+      {% set sentry_status = vigie_status|default(active=='vigie') %}
+      <a class="app {{ 'err' if sentry_status is none else ('on' if sentry_status else '') }}" href="/vigie">
         <div class="icone vigie"><img src="/static/vigie.png" alt="Sentry"></div>
         <div class="name">Sentry</div>
-        <div class="state"><span class="pastille"></span>{{ 'watching' if active=='vigie' else 'idle' }}</div>
+        <div class="state"><span class="pastille"></span>{{ 'unconfirmed' if sentry_status is none else ('watching' if sentry_status else 'idle') }}</div>
       </a>
 
       <a class="app" id="mole-tile" href="/mole">

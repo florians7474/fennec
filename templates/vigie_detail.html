@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Device</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -15,7 +15,11 @@
       height:48px; flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:0 12px;
       background:#161b22; border-bottom:1px solid #30363d;
     }
-    .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1; padding:2px 6px; }
+    .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1;
+      min-width:44px; min-height:44px; flex:0 0 auto; display:grid; place-items:center; }
+    .back:focus-visible { outline:2px solid #28c0d4; outline-offset:-2px; }
+    .notice { font-size:12px; color:#e3b341; padding:5px 12px; }
+    .notice:empty { display:none; }
     .title { font-size:16px; font-weight:600; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .edit { background:none; border:none; color:#8b949e; font-size:15px; cursor:pointer; padding:4px 6px; }
     .type { flex:0 0 auto; font-size:11px; font-weight:600; color:#28c0d4;
@@ -48,10 +52,10 @@
     @keyframes sweep { to { transform:rotate(360deg); } }
     .scanning .txt { font-size:12px; color:#8b949e; }
 
-    .modal { display:none; position:absolute; top:0; left:0; width:480px; height:320px;
+    .modal { display:none; position:fixed; inset:0;
              background:rgba(0,0,0,.6); z-index:10; align-items:center; justify-content:center; }
     .modal.on { display:flex; }
-    .map { width:330px; background:#161b22; border:1px solid #30363d; border-radius:12px;
+    .map { width:330px; max-width:94%; background:#161b22; border:1px solid #30363d; border-radius:12px;
              padding:18px; display:flex; flex-direction:column; gap:12px; }
     .map h3 { font-size:15px; font-weight:600; }
     .map input { background:#0d1117; border:1px solid #30363d; border-radius:8px; color:#e6edf3;
@@ -65,7 +69,7 @@
 </head>
 <body>
   <div class="topbar">
-    <a class="back" href="/vigie">&larr;</a>
+    <a class="back" aria-label="Back" href="/vigie">&larr;</a>
     <div class="title" id="title">{{ d.name }}</div>
     {% if d.mac %}<button class="edit" onclick="openName()" title="Rename">&#9998;</button>{% endif %}
     <span class="type" id="type">…</span>
@@ -78,10 +82,13 @@
       {% if d.vendor %}<div class="field"><span class="k">Vendor</span><span class="v">{{ d.vendor }}</span></div>{% endif %}
       <div class="field" id="field-hote" style="display:none"><span class="k">Hostname</span><span class="v" id="hote"></span></div>
       <div class="field"><span class="k">Status</span><span class="v">
-        {%- if d.pi -%}This Pi{%- elif d.routeur -%}Router{%- elif d.mien -%}Mine{%- else -%}Unknown{%- endif -%}
+        {%- if d.pi -%}This Pi{%- elif d.routeur -%}Router{%- elif d.metadata_available is defined and not d.metadata_available -%}Ownership unavailable{%- elif d.mien -%}Mine{%- else -%}Unknown{%- endif -%}
       </span></div>
     </div>
 
+    {% if not identity_available|default(true) %}
+    <div class="vide" role="status">Device identity unavailable. Return to Sentry and rescan.</div>
+    {% else %}
     <div class="sect">Open ports (common)</div>
     <div id="ports">
       <div class="scanning"><div class="radar"></div><div class="txt">Scanning ports…</div></div>
@@ -92,12 +99,15 @@
     <div id="traffic">
       <div class="vide">Loading…</div>
     </div>
+    <div class="notice" id="trafficNotice" role="status"></div>
+    {% endif %}
   </div>
 
   {% if d.mac %}
   <div class="modal" id="modalNom">
     <div class="map">
       <h3>Device name</h3>
+      <div class="notice" id="nameNotice" role="status"></div>
       <input id="champNom" type="text" maxlength="40" placeholder="e.g. Aude's iPhone"
              value="{{ d.name if d.name not in ['Unknown device', 'This Pi', 'Router'] else '' }}">
       <div class="lines">
@@ -109,14 +119,23 @@
   </div>
   {% endif %}
 
+  {% if identity_available|default(true) %}
   <script>
+    var context = {{ cache_token|default(none)|tojson }};
+    function contextual(path){return path + "?context=" + encodeURIComponent(context || "");}
+    function readWithDeadline(url,ms){
+      var controller=new AbortController();
+      var timer=setTimeout(function(){controller.abort();},ms);
+      return fetch(url,{signal:controller.signal}).finally(function(){clearTimeout(timer);});
+    }
     var IP = {{ d.ip|tojson }};
     var MAC = {{ d.mac|tojson }};
     var VENDOR = {{ (d.vendor or '')|tojson }};
     var HOTE = '';
 
     // --- Ports + type + hostname ---
-    fetch('/vigie/ports/' + IP).then(function(r){ return r.json(); }).then(function(j){
+    readWithDeadline(contextual('/vigie/ports/' + IP),50000).then(function(r){ if(!r.ok) throw Error('unavailable'); return r.json(); }).then(function(j){
+      if(j.available !== true || !Array.isArray(j.ports)) throw Error('unavailable');
       var t = (j.type && j.type !== 'Unknown') ? j.type : '';
       var tEl = document.getElementById('type');
       tEl.textContent = t;
@@ -153,15 +172,21 @@
       var h = Math.floor(m/60); if(h < 24) return h + 'h ago';
       return Math.floor(h/24) + 'd ago';
     }
+    var trafficBusy=false;
     function pollTraffic(){
-      fetch('/vigie/traffic/' + IP).then(function(r){ return r.json(); }).then(function(j){
+      if(trafficBusy) return;
+      trafficBusy=true;
+      readWithDeadline(contextual('/vigie/traffic/' + IP),10000).then(function(r){ if(!r.ok) throw Error('unavailable'); return r.json(); }).then(function(j){
+        if(j.available !== true || !Array.isArray(j.domains)) throw Error('unavailable');
+        document.getElementById('trafficNotice').textContent = j.live_available === false && j.active !== false
+          ? 'Live device attribution unavailable; saved history only.' : '';
         var box = document.getElementById('traffic');
         var vb = document.getElementById('vpn');
         if(j.vpn){
           vb.style.display = '';
-          vb.innerHTML = 'VPN detected — <b>' + j.vpn.type + '</b> tunnel to ' +
-            (j.vpn.endpoint || j.vpn.ip) +
-            '. All traffic is encrypted inside the tunnel, so its domains cannot be seen from the network.';
+          vb.textContent = 'VPN indication observed — ' + (j.vpn.type || '') + ' ' +
+            (j.vpn.endpoint || j.vpn.ip || '') +
+            '. This observation does not establish its current state or the scope of the tunnel.';
         } else {
           vb.style.display = 'none';
         }
@@ -169,7 +194,8 @@
         if(!doms.length){
           box.innerHTML = j.active
             ? '<div class="vide">Monitoring… no domain seen yet for this device.</div>'
-            : '<div class="vide">No history yet. Start "Watch" in Sentry to capture this device\'s traffic.</div>';
+            : (j.active === false ? '<div class="vide">No history yet.</div>' :
+                '<div class="vide">Watch state unavailable; no saved history.</div>');
           return;
         }
         box.innerHTML = '';
@@ -179,7 +205,11 @@
           var tm = document.createElement('span'); tm.className = 'tps'; tm.textContent = since(x.t);
           row.appendChild(s); row.appendChild(tm); box.appendChild(row);
         });
-      }).catch(function(){});
+      }).catch(function(){
+        document.getElementById('vpn').style.display='none';
+        document.getElementById('traffic').innerHTML='<div class="vide" role="status">History unavailable.</div>';
+        document.getElementById('trafficNotice').textContent='';
+      }).finally(function(){trafficBusy=false;});
     }
     pollTraffic();
     setInterval(pollTraffic, 2500);
@@ -192,27 +222,36 @@
       document.getElementById('champNom').value = '';
       saveName();
     }
+    var nameBusy=false;
     function saveName(){
+      if(nameBusy) return;
+      nameBusy=true;
+      document.getElementById('nameNotice').textContent='';
       var name = document.getElementById('champNom').value;
       var body = new URLSearchParams(); body.set('name', name);
-      fetch('/vigie/rename/' + encodeURIComponent(MAC), { method:'POST', body: body })
-        .then(function(r){ return r.json(); })
+      fetch(contextual('/vigie/rename/' + encodeURIComponent(MAC)), { method:'POST', body: body })
+        .then(function(r){ if(!r.ok) throw Error('unconfirmed'); return r.json(); })
         .then(function(j){
+          if(j.ok !== true) throw Error('unconfirmed');
           var newNom = j.name || VENDOR || 'Unknown device';
           document.getElementById('title').textContent = newNom;
           // update the list cache so the name shows on return, without a rescan
           try {
-            var c = JSON.parse(sessionStorage.getItem('vigie_devices') || '[]');
-            c.forEach(function(d){
-              if(d.mac && MAC && d.mac.toUpperCase() === MAC.toUpperCase()){ d.name = newNom; }
-            });
-            sessionStorage.setItem('vigie_devices', JSON.stringify(c));
+            var c = JSON.parse(sessionStorage.getItem('vigie_devices') || 'null');
+            if(c && c.token === context && Array.isArray(c.devices)){
+              c.devices.forEach(function(d){
+                if(d.mac && MAC && d.mac.toUpperCase() === MAC.toUpperCase()){ d.name = newNom; }
+              });
+              sessionStorage.setItem('vigie_devices', JSON.stringify(c));
+            }
           } catch(e){}
           closeName();
         })
-        .catch(function(){ closeName(); });
+        .catch(function(){ document.getElementById('nameNotice').textContent='Name change not confirmed.'; })
+        .finally(function(){ nameBusy=false; });
     }
   </script>
+  {% endif %}
   <script src="/static/keyboard.js?v={{ asset_v }}"></script>
 </body>
 </html>

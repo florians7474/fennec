@@ -401,3 +401,49 @@ remains outstanding.
 Local regression matrix: 277 earlier checks, 21 new isolated checks and
 14 new offline browser checks. The browser checks cover 480x320, 640x480
 and 1280x720. See current CI for the commit's CI result.
+
+## Sentry: eighteen selected defensive findings
+
+Base: d9bf5fe0c491e2ca58b129ed00606dd8d41a5d30, v1.4 stability branch.
+The existing network helpers, capture parser, capture settings, service
+commands, retention policy and other operational engines are unchanged.
+Changes to the shared launcher are limited to Sentry's conservative activity
+observation, discovery admission and its existing views/local data.
+
+| Finding | Defensive correction |
+|---|---|
+| 1. Start claims success for exited process | Verify local process observation; unknown on failure and no automatic retry. |
+| 2. Unexpected exit appears active | EOF or failed process observation is unknown, not idle. |
+| 3. Stop falsely claims success | Require acknowledgement of existing graceful local exit; failed or forced stop keeps state unknown and selection intact. |
+| 4. Discovery outside exclusivity guard | Existing transition guard with no start reservation; refuse a conflicting or unconfirmed active scan. |
+| 5. DNS control claims unconfirmed setting | Check existing helper return code, display unknown on failure; no command or rule change. |
+| 6. Unknown status shown as idle | Only confirmed idle can offer the existing start path. Explicit Stop remains available. |
+| 7. Failed discovery appears empty | Distinct unavailable observation. |
+| 8. Failed port scan appears empty | Distinct unavailable observation. |
+| 9. Invalid JSON overwritten | Sentry-only validated atomic replacement, previous revision checked; original file retained on failure. |
+| 10. Shape/write errors disrupt views | Generic unavailable or write-not-confirmed status; keep existing data and dirty state. |
+| 11. Concurrent ownership edits lost | Serialize existing local metadata read/modify/write. |
+| 12. Stale cache across identities | Reuse only already observed context and locally observed device identity; stale context refused. |
+| 13. Ambiguous network fallback | No fallback attachment to ambiguous keys; legacy records untouched, no migration. |
+| 14. Failed history looks empty or current | Explicit unavailable message; no unqualified stale rows. |
+| 15. Failed ownership/name edits look successful | Apply local UI change only after acknowledgement; keep failed rename dialog open. |
+| 16. Past VPN observation shown as current | Historical indication only; no full-tunnel claim. |
+| 17. External label treated as HTML | Text-only display. |
+| 18. Fixed passive viewport | Responsive views and 44x44 Back navigation. |
+
+Restrictions are deliberate: an unconfirmed stop does not release admission;
+observed local process exit does not prove all descendants or resource cleanup.
+On unexpected exit or forced termination, exclusivity remains blocked until
+the state can be resolved; physical Pi behavior remains unverified. When a
+network or device cannot be attributed from the existing observations, do not
+display or append contextual history; a fresh confirmed scan is required.
+Live records are never attributed to a different or newly unconfirmed identity
+during a Watch. Ambiguous legacy network-key records are left in place, not
+reassigned, migrated or deleted. Existing history writes keep their previous
+cadence and no new retention or automatic collection is introduced.
+Only existing Sentry local JSON replacements use private temporary files.
+The controls do not establish remote/network readiness, effective DNS behavior,
+or actual network cleanup. No live traffic or services are tested.
+
+Regression matrix: 312 earlier checks, 27 new isolated checks and 15 new
+offline browser checks, including 480x320, 640x480 and 1280x720 fixtures.

@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sentry</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -15,9 +15,13 @@
       height:48px; flex:0 0 auto; display:flex; align-items:center; gap:10px; padding:0 12px;
       background:#161b22; border-bottom:1px solid #30363d;
     }
-    .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1; padding:2px 8px; }
+    .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1;
+      min-width:44px; min-height:44px; flex:0 0 auto; display:grid; place-items:center; }
+    .back:focus-visible { outline:2px solid #28c0d4; outline-offset:-2px; }
+    .notice { font-size:12px; color:#e3b341; padding:5px 12px; }
+    .notice:empty { display:none; }
     .tete { width:28px; height:28px; }
-    .title { font-size:16px; font-weight:600; flex:1; }
+    .title { font-size:16px; font-weight:600; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
     .scan-btn { border:1px solid #28c0d4; color:#28c0d4; background:none; border-radius:8px;
                 padding:7px 12px; font-size:13px; font-weight:600; cursor:pointer; }
     .scan-btn:disabled { opacity:.5; }
@@ -94,18 +98,19 @@
 </head>
 <body>
   <div class="topbar">
-    <a class="back" href="/">&larr;</a>
+    <a class="back" aria-label="Back" href="/">&larr;</a>
     <img class="tete" src="/static/vigie.png" alt="">
     <div class="title">Sentry</div>
     <div class="actions">
-      <button class="scan-btn watch" id="watch" onclick="toggleWatch()">Watch</button>
+      <button class="scan-btn watch" id="watch" onclick="toggleWatch()" disabled>Checking…</button>
       <button class="scan-btn force" id="force" onclick="toggleForce()" style="display:none">Force DNS</button>
       <button class="scan-btn" id="rescan" onclick="runScan()">Rescan</button>
     </div>
   </div>
 
-  <div class="bandeau" id="bandeau" style="display:none"><span class="pulse">●</span> Monitoring traffic — open a device to see the domains it contacts</div>
+  <div class="bandeau" id="bandeau" style="display:none"><span class="pulse">●</span> Watch process observed running</div>
 
+  <div class="notice" id="notice" role="status"></div>
   <div class="bilan" id="bilan">Scanning the network…</div>
 
   <div class="list" id="list">
@@ -117,9 +122,22 @@
 
   <script>
     var devices = [];
-
-    function save(){ try { sessionStorage.setItem('vigie_devices', JSON.stringify(devices)); } catch(e){} }
-    function loadCache(){ try { var v = sessionStorage.getItem('vigie_devices'); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
+    var cacheToken = {{ cache_token|default(none)|tojson }};
+    function notice(message){ document.getElementById('notice').textContent = message || ''; }
+    function readWithDeadline(url,ms){
+      var controller = new AbortController();
+      var timer=setTimeout(function(){controller.abort();},ms);
+      return fetch(url,{signal:controller.signal}).finally(function(){clearTimeout(timer);});
+    }
+    function save(){
+      try { if(cacheToken) sessionStorage.setItem('vigie_devices', JSON.stringify({token:cacheToken, devices:devices})); } catch(e){}
+    }
+    function loadCache(){
+      try {
+        var memo = JSON.parse(sessionStorage.getItem('vigie_devices') || 'null');
+        return cacheToken && memo && memo.token === cacheToken && Array.isArray(memo.devices) ? memo.devices : null;
+      } catch(e){ return null; }
+    }
 
     function esc(s){ var d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
 
@@ -152,7 +170,7 @@
       var inconnus = devices.filter(function(d){ return d.inconnu; }).length;
       var n = devices.length;
       document.getElementById('bilan').innerHTML =
-        '<b>' + n + '</b> device' + (n !== 1 ? 's' : '') + ' on the network' +
+        'Last scan: <b>' + n + '</b> device' + (n !== 1 ? 's' : '') + ' on the network' +
         (inconnus ? ' · <span class="inc">' + inconnus + ' unknown</span>' : '');
 
       var list = document.getElementById('list');
@@ -163,7 +181,9 @@
         row.className = 'line' + (d.inconnu ? ' inconnu' : '');
 
         var a = document.createElement('a');
-        a.className = 'lien'; a.href = '/vigie/device/' + d.ip;
+        a.className = 'lien';
+        if(cacheToken) a.href = '/vigie/device/' + encodeURIComponent(d.ip) + '?context=' + encodeURIComponent(cacheToken);
+        else a.setAttribute('aria-disabled','true');
         a.innerHTML = '<span class="ico ' + d.type + '">' + iconSvg(d.type) + '</span>' +
           '<div class="info"><div class="rnom">' + esc(d.name) + '</div>' +
           '<div class="rbssid">' + esc(d.ip) + (d.mac ? ' · ' + esc(d.mac) : '') + '</div></div>';
@@ -172,6 +192,9 @@
         var chip;
         if(d.pi){ chip = document.createElement('span'); chip.className = 'chip pi'; chip.textContent = 'This Pi'; }
         else if(d.routeur){ chip = document.createElement('span'); chip.className = 'chip pi'; chip.textContent = 'Router'; }
+        else if(d.metadata_available === false || !cacheToken || !d.mac){
+          chip = document.createElement('span'); chip.className = 'chip pi'; chip.textContent = 'Identity unavailable';
+        }
         else if(d.mien){ chip = document.createElement('button'); chip.className = 'chip moi'; chip.textContent = 'Mine';
                          chip.onclick = function(){ mark(d, false); }; }
         else { chip = document.createElement('button'); chip.className = 'chip inc'; chip.textContent = 'Unknown';
@@ -182,68 +205,107 @@
     }
 
     function mark(d, mien){
-      if(!d.mac) return;
-      d.mien = mien;
-      d.inconnu = !mien && !d.pi && !d.routeur;
-      render();
-      save();
-      fetch('/vigie/' + (mien ? 'mine' : 'notmine') + '/' + encodeURIComponent(d.mac)).catch(function(){});
+      if(!d.mac || !cacheToken || d.pending) return;
+      var token = cacheToken;
+      d.pending = true;
+      notice('');
+      fetch('/vigie/' + (mien ? 'mine' : 'notmine') + '/' + encodeURIComponent(d.mac) + '?context=' + encodeURIComponent(token))
+        .then(function(r){ if(!r.ok) throw Error('unconfirmed'); return r.json(); })
+        .then(function(j){
+          if(j.ok !== true || token !== cacheToken) throw Error('unconfirmed');
+          d.mien = mien;
+          d.inconnu = !mien && !d.pi && !d.routeur;
+          d.pending = false;
+          render(); save();
+        }).catch(function(){ notice('Device change not confirmed.'); })
+        .finally(function(){ d.pending = false; });
     }
 
     function runScan(){
       var btn = document.getElementById('rescan'); btn.disabled = true;
+      cacheToken = null; notice('');
       document.getElementById('bilan').textContent = 'Scanning the network…';
       document.getElementById('list').innerHTML =
         '<div class="scanning"><div class="radar"><span class="pt" style="top:30%;left:60%"></span><span class="pt" style="top:62%;left:40%"></span></div><div class="txt">Scanning the network…</div></div>';
-      fetch('/vigie/data').then(function(r){ return r.json(); }).then(function(data){
-        devices = data.appareils || [];
-        render();
-        save();
+      readWithDeadline('/vigie/data',100000).then(function(r){ if(!r.ok) throw Error('unavailable'); return r.json(); }).then(function(data){
+        if(data.available !== true || !Array.isArray(data.appareils)) throw Error('unavailable');
+        cacheToken = typeof data.cache_token === 'string' ? data.cache_token : null;
+        devices = data.appareils;
+        render(); save();
+        if(data.metadata_available === false) notice('Saved device metadata unavailable.');
+        else if(!cacheToken) notice('Network identity unavailable. These observations cannot be used for device history.');
       }).catch(function(){
         document.getElementById('list').innerHTML = '<div class="vide">Scan failed.<br>Tap "Rescan" to try again.</div>';
-        document.getElementById('bilan').textContent = '';
+        document.getElementById('bilan').textContent = 'Device scan unavailable.';
       }).finally(function(){ btn.disabled = false; });
     }
 
     // --- Traffic monitoring (bettercap MITM) ---
-    var monitoring = false;
-    var forcing = false;
+    var monitoring = null;
+    var forcing = null;
+    var stateBusy = false, statusBusy = false, stateEpoch = 0;
     function updateWatch(){
       var b = document.getElementById('watch');
-      b.textContent = monitoring ? 'Stop' : 'Watch';
-      b.classList.toggle('on', monitoring);
-      document.getElementById('bandeau').style.display = monitoring ? '' : 'none';
-      // Force DNS is only available while watching.
+      b.textContent = monitoring === true ? 'Stop' : (monitoring === false ? 'Watch' : 'Stop (unknown)');
+      b.disabled = stateBusy;
+      b.classList.toggle('on', monitoring === true);
+      document.getElementById('bandeau').style.display = monitoring === true ? '' : 'none';
       var f = document.getElementById('force');
-      f.style.display = monitoring ? '' : 'none';
-      if(!monitoring){ forcing = false; }
+      f.style.display = monitoring === true ? '' : 'none';
       updateForce();
     }
     function updateForce(){
       var f = document.getElementById('force');
-      f.textContent = forcing ? 'DNS forced' : 'Force DNS';
-      f.classList.toggle('on', forcing);
+      f.textContent = forcing === true ? 'DNS forced' : (forcing === false ? 'Force DNS' : 'DNS state unknown');
+      f.disabled = stateBusy || forcing === null;
+      f.classList.toggle('on', forcing === true);
     }
+    function stateValue(v){ return typeof v === 'boolean' ? v : null; }
     function toggleWatch(){
-      var b = document.getElementById('watch'); b.disabled = true;
-      fetch(monitoring ? '/vigie/monitor/stop' : '/vigie/monitor/start')
-        .then(function(r){ return r.json(); })
-        .then(function(j){ monitoring = !!j.active; updateWatch(); })
-        .catch(function(){})
-        .finally(function(){ b.disabled = false; });
+      if(stateBusy) return;
+      stateBusy = true; stateEpoch++; updateWatch(); notice('');
+      // Unknown never falls through to start. Existing Stop remains available.
+      var stopping = monitoring !== false;
+      fetch(stopping ? '/vigie/monitor/stop' : '/vigie/monitor/start')
+        .then(function(r){ return r.json().then(function(j){ return {ok:r.ok,j:j}; }); })
+        .then(function(result){
+          var j = result.j;
+          monitoring = stateValue(j.active); forcing = null;
+          if(!result.ok || j.ok !== true){
+            if(!stopping) monitoring = null;
+            notice(j.error || 'Watch transition not confirmed.');
+          } else if(j.history_saved === false) notice(j.error || 'History write not confirmed.');
+        }).catch(function(){ monitoring=null; forcing=null; notice('Watch transition not confirmed.'); })
+        .finally(function(){ stateBusy=false; updateWatch(); });
     }
     function toggleForce(){
-      if(!monitoring){ return; }
-      var f = document.getElementById('force'); f.disabled = true;
+      if(monitoring !== true || forcing === null || stateBusy) return;
+      stateBusy=true; stateEpoch++; updateWatch(); notice('');
       fetch('/vigie/monitor/force?on=' + (forcing ? '0' : '1'))
-        .then(function(r){ return r.json(); })
-        .then(function(j){ forcing = !!j.force; updateForce(); })
-        .catch(function(){})
-        .finally(function(){ f.disabled = false; });
+        .then(function(r){ return r.json().then(function(j){ return {ok:r.ok,j:j}; }); })
+        .then(function(result){
+          monitoring=stateValue(result.j.active);
+          forcing=result.ok && result.j.ok === true ? stateValue(result.j.force) : null;
+          if(forcing === null) notice('DNS setting change not confirmed.');
+        }).catch(function(){ forcing=null; monitoring=null; notice('DNS setting change not confirmed.'); })
+        .finally(function(){ stateBusy=false; updateWatch(); });
     }
-    // current monitoring state (persisted server-side across pages)
-    fetch('/vigie/monitor/data').then(function(r){ return r.json(); })
-      .then(function(j){ monitoring = !!j.active; forcing = !!j.force; updateWatch(); }).catch(function(){});
+    function readStatus(){
+      if(stateBusy || statusBusy) return;
+      statusBusy=true; var epoch=stateEpoch;
+      readWithDeadline('/vigie/monitor/data',10000).then(function(r){ if(!r.ok) throw Error('unavailable'); return r.json(); })
+        .then(function(j){
+          if(epoch !== stateEpoch || stateBusy) return;
+          monitoring=stateValue(j.active); forcing=stateValue(j.force);
+          if(monitoring === null) notice('Watch state unavailable. Use Stop to request an explicit stop.');
+          updateWatch();
+        }).catch(function(){
+          if(epoch !== stateEpoch || stateBusy) return;
+          monitoring=null; forcing=null; notice('Watch state unavailable.'); updateWatch();
+        }).finally(function(){ statusBusy=false; });
+    }
+    readStatus();
+    setInterval(readStatus,3000);
 
     // On return (from a detail view), re-display the last saved scan without
     // re-running it: it's up to the user to click "Rescan".

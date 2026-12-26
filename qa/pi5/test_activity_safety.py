@@ -154,7 +154,7 @@ class SourceWiring(unittest.TestCase):
     def test_mutation_routes_serialized_and_remote_actions_closed(self):
         expected = {'toggle', 'mirage_start', 'mirage_stop', 'mirage_deauth_start',
                     'mirage_deauth_stop', 'wps_start', 'wps_stop', 'crack_test', 'crack_stop',
-                    'vigie_monitor_start', 'vigie_monitor_stop', 'vigie_monitor_force', 'vigie_ports',
+                    'vigie_monitor_start', 'vigie_monitor_stop', 'vigie_monitor_force', 'vigie_ports', 'vigie_data',
                     'scoutchi_toggle', 'mole_toggle', 'mole_crack', 'mole_relay',
                     'hugin_msf_scan', 'hugin_msf_connect', 'hugin_msf_disconnect', 'hugin_run', 'hugin_session_run'}
         self.assertTrue(expected <= self.literal_frozenset('_ACTIVITY_TRANSITIONS'))
@@ -165,7 +165,7 @@ class SourceWiring(unittest.TestCase):
 
     def test_local_action_handlers_have_defensive_checks(self):
         # Static check only. No handler or its operational actions are executed.
-        for name in ('crack_test', 'vigie_monitor_start', 'vigie_monitor_force', 'vigie_ports',
+        for name in ('crack_test', 'vigie_monitor_start', 'vigie_monitor_force', 'vigie_ports', 'vigie_data',
                      'scoutchi_toggle', 'mole_toggle', 'mole_relay', 'mole_crack', '_systemctl'):
             with self.subTest(handler=name):
                 self.assertIn('_require_activity_idle', calls(defs[name]))

@@ -28,6 +28,8 @@ except Exception:
 from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session, g, has_request_context
 from activity_safety import TransitionLock, local_states, refusal, owner_for_unit, read_unit_states
 from activity_history import summarize_sessions
+import sentry_store
+import secrets
 
 app = Flask(__name__)
 # The kiosk browser caches static assets; restarting Fennec doesn't clear that
@@ -101,10 +103,11 @@ def save_whitelist(networks):
     _save(WHITELIST_FILE, networks)
 
 def load_mine():
-    return _load(MINE_FILE)   # list of device ids declared "mine"
+    return sentry_store.load(MINE_FILE, "mine")[0]
 
 def save_mine(ids):
-    _save(MINE_FILE, ids)
+    _, revision = sentry_store.load(MINE_FILE, "mine")
+    sentry_store.replace(MINE_FILE, "mine", ids, revision)
 
 def load_scan():
     return _load(SCAN_FILE)   # last saved direct scan
@@ -441,7 +444,7 @@ _ACTIVITY_TRANSITIONS = frozenset({
     'toggle', 'mirage_start', 'mirage_stop', 'mirage_deauth_start',
     'mirage_deauth_stop', 'mirage_portal_apply', 'mirage_portal_upload',
     'mirage_portal_reset', 'wps_start', 'wps_stop', 'crack_test', 'crack_stop',
-    'vigie_monitor_start', 'vigie_monitor_stop', 'vigie_monitor_force', 'vigie_ports',
+    'vigie_monitor_start', 'vigie_monitor_stop', 'vigie_monitor_force', 'vigie_ports', 'vigie_data',
     'scoutchi_toggle', 'mole_toggle', 'mole_crack', 'mole_relay',
     'hugin_msf_scan', 'hugin_msf_connect', 'hugin_msf_disconnect',
     'hugin_run', 'hugin_session_run',
@@ -477,7 +480,7 @@ def _activity_states():
     try:
         return local_states({
             'cracking': raton_engine.activity_observation(),
-            'vigie': vigie_monitor.monitor_state.get('active'),
+            'vigie': vigie_monitor.activity_observation(),
             'mole': mole_engine.crack_state.get('running'),
         })
     except (AttributeError, TypeError, ValueError, OSError):
@@ -811,6 +814,15 @@ def passerelle_ip():
     m = re.search(r"default via ([\d.]+)", r.stdout)
     return m.group(1) if m else None
 
+class SentryRows(list):
+    """Existing list contract, with explicit availability metadata."""
+    def __init__(self, rows=(), *, available=True, metadata_available=True, cache_token=None):
+        super().__init__(rows)
+        self.available = available
+        self.metadata_available = metadata_available
+        self.cache_token = cache_token
+
+
 def scan_network():
     """LAN devices via nmap -sn (dedicated sudo script). IP, MAC, vendor."""
     try:
@@ -819,7 +831,9 @@ def scan_network():
             capture_output=True, text=True, timeout=90,
         )
     except Exception:
-        return []
+        return SentryRows(available=False)
+    if r.returncode != 0:
+        return SentryRows(available=False)
     appareils, current = [], None
     for line in r.stdout.splitlines():
         m = re.search(r"Nmap scan report for (.+)", line)
@@ -835,24 +849,42 @@ def scan_network():
             current["mac"] = mmac.group(1).upper()
             v = (mmac.group(2) or "").strip()
             current["vendor"] = v or None
-    return appareils
+    return SentryRows(appareils)
 
 def vigie_devices():
     """Enriched list for Sentry: type, 'mine', unknown; unknowns first."""
     mienne = local_ip()
     passerelle = passerelle_ip()
-    miens = set(load_mine())
+    global last_scan, last_scan_network, last_scan_token
+    context = network_id()
+    try:
+        miens = set(load_mine())
+        metadata_available = True
+    except sentry_store.DataUnavailable:
+        miens = set()
+        metadata_available = False
+    rows = scan_network()
+    if not getattr(rows, "available", True):
+        # Never pass a failed observation off as a valid cached scan.
+        with _sentry_cache_lock:
+            last_scan, last_scan_network, last_scan_token = {}, None, None
+        return SentryRows(available=False)
     out = []
-    for a in scan_network():
+    for a in rows:
         pi = (a["ip"] == mienne)
         routeur = (a["ip"] == passerelle)
         mac = a["mac"]
         mien = (mac in miens)
         inconnu = not pi and not routeur and not mien
+        try:
+            name = custom_name(mac, rid=context)
+        except sentry_store.DataUnavailable:
+            name = None
+            metadata_available = False
         out.append({
             "ip": a["ip"],
             "mac": mac,
-            "name": custom_name(mac) or a["vendor"] or ("This Pi" if pi else ("Router" if routeur else "Unknown device")),
+            "name": name or a["vendor"] or ("This Pi" if pi else ("Router" if routeur else "Unknown device")),
             "type": "pi" if pi else ("router" if routeur else "device"),
             "pi": pi,
             "routeur": routeur,
@@ -874,11 +906,59 @@ def vigie_devices():
             return 2
         return 3  # unknown, last
     out.sort(key=lambda d: (rank(d), ip_key(d)))
-    last_scan.clear()
-    last_scan.update({d["ip"]: d for d in out})
-    return out
+    # Do not make old or ambiguous observations eligible for another context.
+    end_context = network_id()
+    if end_context != context:
+        with _sentry_cache_lock:
+            last_scan, last_scan_network, last_scan_token = {}, None, None
+        return SentryRows(available=False)
+    if not metadata_available:
+        for device in out:
+            device["metadata_available"] = False
+    with _sentry_cache_lock:
+        if context is not None:
+            last_scan = {d["ip"]: d.copy() for d in out}
+            last_scan_network = context
+            last_scan_token = secrets.token_urlsafe(16)
+        else:
+            last_scan, last_scan_network, last_scan_token = {}, None, None
+        return SentryRows(out, metadata_available=metadata_available, cache_token=last_scan_token)
+
 
 last_scan = {}
+last_scan_network = None
+last_scan_token = None
+_watch_scope = None
+_sentry_cache_lock = threading.RLock()
+
+
+def vigie_cache_token():
+    """Only reuse an existing snapshot in its confirmed current network."""
+    with _sentry_cache_lock:
+        if last_scan_token and last_scan_network is not None and network_id() == last_scan_network:
+            return last_scan_token
+        return None
+
+
+def cached_vigie_device(ip, token=None):
+    """Deny reuse if the existing cache cannot be attributed; never expand it."""
+    with _sentry_cache_lock:
+        current = vigie_cache_token()
+        if current is None or (token is not None and token != current):
+            return None
+        device = last_scan.get(ip)
+        if not device or not device.get("mac"):
+            return None
+        observed = arp_mac(ip)
+        if observed is None or observed != device["mac"]:
+            return None
+        return dict(device, _cache_network=last_scan_network, _cache_token=current)
+
+
+def vigie_context_matches(token):
+    """The browser may only modify metadata from its current cached view."""
+    return token is None or (bool(token) and token == vigie_cache_token())
+
 
 def arp_mac(ip):
     """MAC of an IP from the ARP cache (without re-scanning), or None."""
@@ -886,7 +966,8 @@ def arp_mac(ip):
         r = subprocess.run(["ip", "neigh", "show", ip],
                            capture_output=True, text=True, timeout=5)
         m = re.search(r"lladdr ([0-9a-f:]{17})", r.stdout, re.I)
-        return m.group(1).upper() if m else None
+        return m.group(1).upper() if r.returncode == 0 and m and re.fullmatch(
+            r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", m.group(1), re.I) else None
     except Exception:
         return None
 
@@ -919,7 +1000,11 @@ def device_pour(ip):
     routeur = (ip == passerelle_ip())
     mien = bool(mac) and mac in set(load_mine())
     vendor = vendor_from_mac(mac)
-    name = custom_name(mac) or ("This Pi" if pi else
+    try:
+        custom = custom_name(mac, rid=network_id())
+    except sentry_store.DataUnavailable:
+        custom = None
+    name = custom or ("This Pi" if pi else
                                 ("Router" if routeur else (vendor or "Unknown device")))
     return {"ip": ip, "mac": mac, "vendor": vendor, "name": name,
             "type": "pi" if pi else ("router" if routeur else "device"),
@@ -940,7 +1025,7 @@ PORTS_VIGIE = ("21,22,23,25,53,80,110,135,139,143,443,445,515,554,587,631,993,"
 def scan_ports(ip):
     """Open TCP ports (targeted list, rootless connect scan, fast)."""
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip or ""):
-        return []
+        return SentryRows(available=False)
     try:
         r = subprocess.run(
             ["nmap", "-sT", "-Pn", "-n", "-T4", "--max-retries", "1",
@@ -948,13 +1033,15 @@ def scan_ports(ip):
             capture_output=True, text=True, timeout=40,
         )
     except Exception:
-        return []
+        return SentryRows(available=False)
+    if r.returncode != 0:
+        return SentryRows(available=False)
     ports = []
     for line in r.stdout.splitlines():
         m = re.match(r"(\d+)/tcp\s+open\s+(\S+)", line.strip())
         if m:
             ports.append({"port": int(m.group(1)), "service": m.group(2)})
-    return ports
+    return SentryRows(ports)
 
 def guess_type(ports, vendor):
     """Guess the device type from the open ports, then the vendor."""
@@ -981,77 +1068,92 @@ def guess_type(ports, vendor):
 # ---------- Sentry: network identity, custom names, traffic history ----------
 
 def network_id():
-    """Stable id of the current network: the router's MAC, else the subnet."""
+    """Existing verified router identity; never reuse an ambiguous fallback."""
     pg = passerelle_ip()
     if pg:
         try:
             r = subprocess.run(["ip", "neigh", "show", pg],
                                capture_output=True, text=True, timeout=5)
             m = re.search(r"lladdr ([0-9a-f:]{17})", r.stdout, re.I)
-            if m:
+            if r.returncode == 0 and m and re.fullmatch(
+                    r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", m.group(1), re.I):
                 return m.group(1).upper()
         except Exception:
             pass
-    return local_subnet() or "default"
+    return None
 
-def custom_name(mac):
-    """User-given name for a device (this network), or None."""
+def custom_name(mac, *, rid=None):
+    """Return only the already saved name from a verified network."""
     if not mac:
         return None
-    noms = _load(NAMES_FILE)
-    if not isinstance(noms, dict):
+    if rid is None or network_id() != rid:
         return None
-    return noms.get(network_id(), {}).get(mac.upper())
+    noms, _ = sentry_store.load(NAMES_FILE, "names")
+    return noms.get(rid, {}).get(mac.upper())
+
 
 def set_name(mac, name):
-    noms = _load(NAMES_FILE)
-    if not isinstance(noms, dict):
-        noms = {}
     rid = network_id()
-    noms.setdefault(rid, {})
+    if rid is None:
+        raise sentry_store.DataUnavailable("Network identity unavailable")
     name = (name or "").strip()[:40]
-    if name:
-        noms[rid][mac.upper()] = name
-    else:
-        noms[rid].pop(mac.upper(), None)
-    _save(NAMES_FILE, noms)
+    def change(noms):
+        if network_id() != rid:
+            raise sentry_store.DataUnavailable("Network identity changed")
+        noms.setdefault(rid, {})
+        if name:
+            noms[rid][mac.upper()] = name
+        else:
+            noms[rid].pop(mac.upper(), None)
+        return name or None
+    return sentry_store.edit(NAMES_FILE, "names", change)
 
-# Traffic history kept in memory, flushed to disk from time to time.
+
+# Existing history, with serialized updates and revision-checked atomic writes.
 _hist = None
+_hist_revision = None
 _hist_dirty = False
 _hist_last = 0.0
+_hist_lock = threading.RLock()
+
 
 def _history_load():
-    global _hist
-    if _hist is None:
-        h = _load(HISTORY_FILE)
-        _hist = h if isinstance(h, dict) else {}
-    return _hist
+    global _hist, _hist_revision
+    with _hist_lock:
+        if _hist is None:
+            _hist, _hist_revision = sentry_store.load(HISTORY_FILE, "history")
+        return _hist
+
 
 def _history_flush(force=False):
-    global _hist_dirty, _hist_last
-    if _hist is None or (not _hist_dirty and not force):
-        return
-    if not force and (time.time() - _hist_last) < 20:
-        return
-    _save(HISTORY_FILE, _hist)
-    _hist_dirty = False
-    _hist_last = time.time()
+    global _hist_dirty, _hist_last, _hist_revision
+    with _hist_lock:
+        if _hist is None or not _hist_dirty:
+            return
+        if not force and (time.time() - _hist_last) < 20:
+            return
+        _hist_revision = sentry_store.replace(HISTORY_FILE, "history", _hist, _hist_revision)
+        _hist_dirty = False
+        _hist_last = time.time()
 
-def merge_traffic(mac, live):
-    """Merge the live domains (dict domain->ts) into the device history."""
+
+def merge_traffic(mac, live, *, rid=None):
+    """Existing history only; never attribute data to an unknown network."""
     global _hist_dirty
-    if not mac:
-        return dict(live)
-    h = _history_load()
-    rid = network_id()
-    dev = h.setdefault(rid, {}).setdefault(mac.upper(), {})
-    for dom, ts in live.items():
-        if dom not in dev or ts > dev[dom]:
-            dev[dom] = ts
-            _hist_dirty = True
-    _history_flush()
-    return dev
+    if not mac or rid is None or network_id() != rid:
+        raise sentry_store.DataUnavailable("Identity unavailable")
+    with _hist_lock:
+        h = _history_load()
+        dev = h.get(rid, {}).get(mac.upper(), {})
+        if live:
+            dev = h.setdefault(rid, {}).setdefault(mac.upper(), {})
+            for dom, ts in live.items():
+                if dom not in dev or ts > dev[dom]:
+                    dev[dom] = ts
+                    _hist_dirty = True
+        _history_flush()
+        return dict(dev)
+
 
 @app.route("/")
 def home():
@@ -1068,7 +1170,8 @@ def home():
         # Sly runs in a thread, not a service: the dot follows the engine's real state.
         if active_mode == "cracking" and raton_engine.activity_observation() is False:
             active_mode = None
-        if active_mode == "vigie" and not vigie_monitor.monitor_state.get("active"):
+        vigie_status = vigie_monitor.activity_observation()
+        if active_mode == "vigie" and vigie_status is False:
             active_mode = None
         # Adjust only the local display value. GET must not clear a shared selection.
         if active_mode == "scoutchi" and scoutchi_engine.is_active() is False:
@@ -1091,7 +1194,7 @@ def home():
         return render_template("home.html", summary_unavailable=True, local=_is_local())
     return render_template("home.html", active=active_mode,
                            connection=connection, echo_count=echo_count,
-                           crashed=crashed, local=_is_local())
+                           crashed=crashed, vigie_status=vigie_status, local=_is_local())
 
 HANDSHAKES_DIR = "/etc/pwnagotchi/handshakes"
 
@@ -2413,51 +2516,74 @@ def hugin_file():
 
 @app.route("/vigie")
 def vigie():
-    return render_template("vigie.html")
+    return render_template("vigie.html", cache_token=vigie_cache_token())
 
 @app.route("/vigie/data")
 def vigie_data():
+    _require_activity_idle("vigie", reserve=False)
     appareils = vigie_devices()
+    if not appareils.available:
+        return jsonify({"available": False, "error": "Device scan unavailable."}), 503
     inconnus = sum(1 for a in appareils if a["inconnu"])
-    return jsonify({"appareils": appareils, "total": len(appareils), "inconnus": inconnus})
+    return jsonify({"available": True, "appareils": appareils, "total": len(appareils),
+                    "inconnus": inconnus, "metadata_available": appareils.metadata_available,
+                    "cache_token": appareils.cache_token})
+
+def _vigie_edit_mine(mac, mine):
+    if not vigie_context_matches(request.args.get("context")):
+        return jsonify({"ok": False, "error": "Device context unavailable."}), 409
+    mac = mac.upper()
+    def change(ids):
+        if mine and mac not in ids:
+            ids.append(mac)
+        elif not mine:
+            ids[:] = [i for i in ids if i.upper() != mac]
+    try:
+        sentry_store.edit(MINE_FILE, "mine", change)
+    except sentry_store.DataUnavailable:
+        return jsonify({"ok": False, "error": "Device change not confirmed."}), 503
+    return jsonify({"ok": True})
 
 @app.route("/vigie/mine/<mac>")
 def vigie_mine(mac):
-    mac = mac.upper()
-    ids = load_mine()
-    if mac not in ids:
-        ids.append(mac)
-        save_mine(ids)
-    return jsonify({"ok": True})
+    return _vigie_edit_mine(mac, True)
 
 @app.route("/vigie/notmine/<mac>")
 def vigie_notmine(mac):
-    mac = mac.upper()
-    ids = [i for i in load_mine() if i.upper() != mac]
-    save_mine(ids)
-    return jsonify({"ok": True})
+    return _vigie_edit_mine(mac, False)
 
 @app.route("/vigie/device/<ip>")
 def vigie_device(ip):
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
         return redirect(url_for("vigie"))
-    d = last_scan.get(ip) or device_pour(ip)
-    return render_template("vigie_detail.html", d=d)
+    token = request.args.get("context")
+    d = cached_vigie_device(ip, token)
+    available = d is not None
+    if not available:
+        d = {"ip": ip, "mac": None, "vendor": None, "name": "Device identity unavailable",
+             "pi": False, "routeur": False, "mien": False}
+    return render_template("vigie_detail.html", d=d, identity_available=available,
+                           cache_token=d["_cache_token"] if available else None)
 
 @app.route("/vigie/ports/<ip>")
 def vigie_ports(ip):
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
-        return jsonify({"ports": [], "type": "Unknown", "hote": None})
-    d = last_scan.get(ip) or {}
+        return jsonify({"available": False}), 400
     _require_activity_idle("vigie", reserve=False)
+    d = cached_vigie_device(ip, request.args.get("context"))
+    if d is None:
+        return jsonify({"available": False, "error": "Device identity unavailable."}), 409
     ports = scan_ports(ip)
-    return jsonify({"ports": ports,
+    if not getattr(ports, "available", True):
+        return jsonify({"available": False, "error": "Port scan unavailable."}), 503
+    return jsonify({"available": True, "ports": ports,
                     "type": guess_type(ports, d.get("vendor")),
                     "hote": host_name(ip)})
 
 @app.route("/vigie/monitor/start")
 def vigie_monitor_start():
-    # Monitoring takes over: stop the other active modes.
+    global _watch_scope
+    # Existing takeover and admission order; no new start or retry.
     if app_state["active_mode"] in SERVICES:
         stop(app_state["active_mode"])
     if raton_engine.crack_state.get("active"):
@@ -2465,20 +2591,41 @@ def vigie_monitor_start():
     ip = local_ip()
     prefix = ".".join(ip.split(".")[:3]) + "." if ip else None
     _require_activity_idle("vigie")
+    was_active = vigie_monitor.activity_observation() is True
+    # Restrict later attribution to the already confirmed context; no new
+    # collection or association is performed here.
+    scope = None
+    with _sentry_cache_lock:
+        if not was_active and vigie_cache_token() is not None:
+            scope = (last_scan_network, {key: d.get("mac") for key, d in last_scan.items()})
     ok = vigie_monitor.start(prefix)
-    if ok:
+    observed = vigie_monitor.activity_observation()
+    if ok is True and observed is True:
+        if not was_active:
+            _watch_scope = scope
         app_state["active_mode"] = "vigie"
-        log_event("vigie", "info", "Watch started (MITM)")
-    return jsonify({"active": vigie_monitor.monitor_state["active"]})
+        log_event("vigie", "info", "Watch process observed running")
+        return jsonify({"ok": True, "active": True})
+    log_event("vigie", "warn", "Watch start not confirmed")
+    return jsonify({"ok": False, "active": observed, "error": "Watch start not confirmed."}), 503
 
 @app.route("/vigie/monitor/stop")
 def vigie_monitor_stop():
-    vigie_monitor.stop()
-    _history_flush(force=True)
+    stopped = vigie_monitor.stop()
+    if stopped is not True or vigie_monitor.activity_observation() is not False:
+        log_event("vigie", "warn", "Watch stop not confirmed")
+        return jsonify({"ok": False, "active": None, "error": "Watch stop not confirmed."}), 503
+    _activity_transition.confirm_stop("vigie", _activity_states())
     if app_state["active_mode"] == "vigie":
         app_state["active_mode"] = None
-        log_event("vigie", "info", "Watch stopped")
-    return jsonify({"active": False})
+        log_event("vigie", "info", "Watch process stop observed")
+    try:
+        _history_flush(force=True)
+    except sentry_store.DataUnavailable:
+        log_event("vigie", "warn", "History write not confirmed")
+        return jsonify({"ok": True, "active": False, "history_saved": False,
+                        "error": "Watch stopped; history write not confirmed."})
+    return jsonify({"ok": True, "active": False, "history_saved": True})
 
 @app.route("/vigie/monitor/data")
 def vigie_monitor_data():
@@ -2486,33 +2633,64 @@ def vigie_monitor_data():
 
 @app.route("/vigie/monitor/force")
 def vigie_monitor_force():
-    # Only while watching: the DoT/DoH block sits on the MITM-forwarded traffic.
-    if not vigie_monitor.monitor_state["active"]:
-        return jsonify({"active": False, "force": False})
+    observed = vigie_monitor.activity_observation()
+    if observed is not True:
+        return jsonify({"ok": False, "active": observed, "force": None,
+                        "error": "Watch state not confirmed."}), 409
     _require_activity_idle("vigie")
     force = vigie_monitor.force_dns(request.args.get("on") == "1")
-    return jsonify({"active": True, "force": force})
+    if force is None:
+        log_event("vigie", "warn", "DNS setting change not confirmed")
+        return jsonify({"ok": False, "active": vigie_monitor.activity_observation(),
+                        "force": None, "error": "DNS setting change not confirmed."}), 503
+    return jsonify({"ok": True, "active": vigie_monitor.activity_observation(), "force": force})
 
 @app.route("/vigie/traffic/<ip>")
 def vigie_traffic(ip):
+    observed = vigie_monitor.activity_observation()
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
-        return jsonify({"active": False, "domains": []})
-    d = last_scan.get(ip) or {}
-    mac = d.get("mac") or arp_mac(ip)
-    hote = (host_name(ip) or "").lower().rstrip(".")
-    live = vigie_monitor.timestamps([c for c in (ip, hote) if c])
-    dom_ts = merge_traffic(mac, live)   # fusionne live + historique persistant
+        return jsonify({"available": False, "active": observed}), 400
+    d = cached_vigie_device(ip, request.args.get("context"))
+    if d is None:
+        return jsonify({"available": False, "active": observed,
+                        "error": "Device identity unavailable."}), 409
+    mac = d["mac"]
+    rid = d["_cache_network"]
+    # Only keep associations that were already possible at Watch start AND
+    # whose existing identity is still confirmed. Do not broaden matches.
+    scope_ok = (_watch_scope is not None and _watch_scope[0] == rid
+                and _watch_scope[1].get(ip) == mac)
+    live, vpn = {}, None
+    if scope_ok and observed is not None:
+        hote = (host_name(ip) or "").lower().rstrip(".")
+        keys = [c for c in (ip, hote) if c]
+        live = vigie_monitor.timestamps(keys)
+        vpn = vigie_monitor.vpn_info(keys)
+    if vigie_cache_token() != d["_cache_token"]:
+        return jsonify({"available": False, "active": observed,
+                        "error": "Device identity unavailable."}), 409
+    try:
+        dom_ts = merge_traffic(mac, live, rid=rid)
+    except sentry_store.DataUnavailable:
+        return jsonify({"available": False, "active": observed,
+                        "error": "History unavailable or write not confirmed."}), 503
     items = sorted(dom_ts.items(), key=lambda kv: kv[1], reverse=True)
     return jsonify({
-        "active": vigie_monitor.monitor_state["active"],
-        "vpn": vigie_monitor.vpn_info([c for c in (ip, hote) if c]),
+        "available": True, "active": observed,
+        "live_available": scope_ok and observed is not None,
+        "vpn": vpn,
         "domains": [{"d": dom, "t": ts} for dom, ts in items],
     })
 
 @app.route("/vigie/rename/<mac>", methods=["POST"])
 def vigie_rename(mac):
-    set_name(mac, request.form.get("name", ""))
-    return jsonify({"ok": True, "name": custom_name(mac)})
+    if not vigie_context_matches(request.args.get("context")):
+        return jsonify({"ok": False, "error": "Device context unavailable."}), 409
+    try:
+        name = set_name(mac, request.form.get("name", ""))
+    except sentry_store.DataUnavailable:
+        return jsonify({"ok": False, "error": "Name change not confirmed."}), 503
+    return jsonify({"ok": True, "name": name})
 
 # ---------- Mole (drop-box LAN credential capture) ----------
 
