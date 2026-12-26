@@ -1,0 +1,2 @@
+# Acknowledge only the two Mirage units' failed states after an explicit Stop.
+__USER__ ALL=(root) NOPASSWD: /usr/bin/systemctl reset-failed fennec-mirage.service, /usr/bin/systemctl reset-failed fennec-mirage-deauth.service

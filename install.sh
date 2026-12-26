@@ -299,6 +299,12 @@ sed "s/__USER__/$USER_NAME/" "$SYS/fennec-monitor-stop.sudoers" > "$STOP_SUDOERS
 sudo visudo -cf "$STOP_SUDOERS"
 sudo install -o root -g root -m 0440 "$STOP_SUDOERS" /etc/sudoers.d/fennec-monitor-stop
 rm -f "$STOP_SUDOERS"
+MIRAGE_RECOVERY_SUDOERS=$(mktemp)
+sed "s/__USER__/$USER_NAME/" "$SYS/fennec-mirage-recovery.sudoers" > "$MIRAGE_RECOVERY_SUDOERS"
+sudo visudo -cf "$MIRAGE_RECOVERY_SUDOERS"
+sudo install -o root -g root -m 0440 "$MIRAGE_RECOVERY_SUDOERS" /etc/sudoers.d/fennec-mirage-recovery
+rm -f "$MIRAGE_RECOVERY_SUDOERS"
+
 
 
 # --- Bjorn (LAN scan/attack) ---

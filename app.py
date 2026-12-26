@@ -1603,6 +1603,87 @@ def mirage_portal_locked():
                ("fennec-mirage.service", "fennec-mirage-deauth.service"))
 
 
+def _mirage_cgroup_empty(unit, control_group):
+    """Check recursive cgroup occupancy, including descendants/subgroups."""
+    if unit not in ("fennec-mirage.service", "fennec-mirage-deauth.service"):
+        return False
+    expected = "/system.slice/" + unit
+    if control_group not in ("", expected):
+        return False
+    path = "/sys/fs/cgroup" + expected
+    try:
+        # A missing unit cgroup is meaningful only on the expected v2 mount.
+        os.stat("/sys/fs/cgroup/cgroup.controllers")
+        os.stat("/sys/fs/cgroup/system.slice")
+        try:
+            with open(path + "/cgroup.events", encoding="ascii") as f:
+                populated = [line.split() for line in f if line.startswith("populated ")]
+            return populated == [["populated", "0"]]
+        except FileNotFoundError:
+            if control_group:
+                return False
+            try:
+                os.stat(path)
+            except FileNotFoundError:
+                return True
+            return False
+    except (OSError, UnicodeError):
+        return False
+
+
+def _mirage_reset_failed_after_stop(unit):
+    """Recover only a failed Mirage unit after an acknowledged explicit Stop.
+
+    Keep the global admission policy unchanged. No reset of active/unknown
+    units, no start, and no reset if cgroup/process evidence is incomplete.
+    """
+    if (unit not in ("fennec-mirage.service", "fennec-mirage-deauth.service")
+            or not has_request_context()
+            or not getattr(g, "activity_transition_held", False)
+            or not getattr(g, "activity_stop_only", False)):
+        return False
+    reason = "unverified"
+    try:
+        fields = ("Id", "LoadState", "ActiveState", "SubState", "MainPID", "ControlPID",
+                  "ControlGroup", "TasksCurrent", "KillMode", "Slice")
+        query = ["systemctl", "show", "--no-pager"]
+        for field in fields:
+            query.extend(("-p", field))
+        result = subprocess.run(query + ["--", unit], capture_output=True, text=True,
+                                timeout=3, check=False)
+        if result.returncode != 0:
+            return False
+        values = {}
+        for line in result.stdout.splitlines():
+            key, sep, value = line.partition("=")
+            if not sep or key not in fields or key in values:
+                return False
+            values[key] = value
+        if set(values) != set(fields) or values["Id"] != unit:
+            return False
+        if values["LoadState"] != "loaded" or values["ActiveState"] != "failed":
+            return False
+        if (values["SubState"] != "failed" or values["MainPID"] != "0"
+                or values["ControlPID"] != "0" or values["TasksCurrent"] not in ("0", "[not set]")
+                or values["KillMode"] != "control-group" or values["Slice"] != "system.slice"
+                or not _mirage_cgroup_empty(unit, values["ControlGroup"])):
+            reason = "failed-unit-not-empty-or-unknown"
+            return False
+        ack = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "reset-failed", unit],
+                             capture_output=True, timeout=5, check=False)
+        if ack.returncode != 0:
+            reason = "reset-refused"
+            return False
+        confirmed = read_unit_states((unit,)).get(unit) == "idle"
+        reason = "idle-confirmed" if confirmed else "reset-unconfirmed"
+        return confirmed
+    except (OSError, subprocess.SubprocessError, AttributeError, TypeError, ValueError):
+        reason = "observation-unavailable"
+        return False
+    finally:
+        print("Mirage stop recovery: unit=%s result=%s" % (unit, reason), flush=True)
+
+
 def mirage_metadata():
     """Untrusted optional metadata: malformed records are not valid evidence."""
     try:
@@ -1888,8 +1969,16 @@ def mirage_start(bssid):
 def mirage_stop():
     deauth_ok = _systemctl("stop", "fennec-mirage-deauth")
     ap_ok = _systemctl("stop", "fennec-mirage")
+    if deauth_ok and ap_ok and mirage_portal_locked():
+        # Both requested stop commands succeeded, but a failed unit may
+        # remain sticky in systemd. Recover only the individually verified unit.
+        states = mirage_observations()
+        for unit in ("fennec-mirage-deauth.service", "fennec-mirage.service"):
+            if states.get(unit) == "unknown":
+                _mirage_reset_failed_after_stop(unit)
     if not (deauth_ok and ap_ok) or mirage_portal_locked():
         return redirect(url_for("mode", name="mirage", err="stop_unconfirmed"))
+    _activity_transition.confirm_stop("mirage", _activity_states())
     if app_state["active_mode"] == "mirage":
         app_state["active_mode"] = None
     return redirect(url_for("mode", name="mirage"))
@@ -1935,9 +2024,14 @@ def mirage_deauth_start():
 
 @app.route("/mirage/deauth/stop")
 def mirage_deauth_stop():
-    if (not _systemctl("stop", "fennec-mirage-deauth")
-            or mirage_observations().get("fennec-mirage-deauth.service") != "idle"):
+    if not _systemctl("stop", "fennec-mirage-deauth"):
         return redirect(url_for("mode", name="mirage", err="deauth_stop_unconfirmed"))
+    unit = "fennec-mirage-deauth.service"
+    if mirage_observations().get(unit) == "unknown":
+        _mirage_reset_failed_after_stop(unit)
+    if mirage_observations().get(unit) != "idle":
+        return redirect(url_for("mode", name="mirage", err="deauth_stop_unconfirmed"))
+    _activity_transition.confirm_stop("mirage", _activity_states())
     return redirect(url_for("mode", name="mirage"))
 
 @app.route("/mirage/handshake")
