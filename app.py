@@ -2217,38 +2217,19 @@ def crack_status():
                     break
             save_whitelist(networks)
         e["saved"] = True
-    observed = raton_engine.activity_observation()
-    snapshot = dict(e)
-    snapshot["active"] = observed
-    snapshot["finished"] = observed is False and bool(e.get("finished") or e.get("stopped"))
-    snapshot["stop_pending"] = bool(e.get("stopped") and observed is not False)
-    # Presentation only: an active process is not proof of progress. Timed
-    # and indeterminate views already use a different display contract.
-    progress, diagnostic = _sly_progress.observe(
-        active=observed, finished=snapshot["finished"], stop_pending=snapshot["stop_pending"],
-        determinate=not (snapshot.get("time_gauge") or snapshot.get("streaming")),
-        phase=snapshot.get("stage_num"), count=snapshot.get("tested"),
-    )
-    snapshot["progress_observation"] = progress
-    if diagnostic:
-        # Fixed, deduplicated categories only; no target, candidate or result.
-        print("Sly progress diagnostic: " + diagnostic, flush=True)
-    # A recorded stop or an incomplete result is never a robustness verdict.
-    if observed is False:
-        sly_history_event("local", "end")
-    if snapshot["finished"] and _sly_logged["bssid"] != e.get("bssid"):
+    # Journal: a run in progress re-arms the logger; the final verdict is logged once.
+    if e.get("active"):
+        _sly_logged["bssid"] = None
+    elif e.get("finished") and _sly_logged["bssid"] != e.get("bssid"):
         _sly_logged["bssid"] = e.get("bssid")
         net = e.get("network") or e.get("bssid") or "?"
-        suffix = " (" + str(net) + ")"
-        if e.get("stopped"):
-            log_event("cracking", "info", "Sly: test stopped" + suffix)
-        elif e.get("no_handshake"):
-            log_event("cracking", "warn", "Sly: no usable handshake" + suffix)
-        elif e.get("found") and e.get("key"):
-            log_event("cracking", "info", "Sly: key found" + suffix)
+        if e.get("no_handshake"):
+            log_event("cracking", "warn", "Sly: no usable handshake (" + str(net) + ")")
+        elif e.get("found"):
+            log_event("cracking", "info", "Sly: key found (" + str(net) + ")")
         else:
-            log_event("cracking", "info", "Sly: no conclusive result" + suffix)
-    return sly_private_response(snapshot)
+            log_event("cracking", "info", "Sly: no weak key, likely robust (" + str(net) + ")")
+    return jsonify(e)
 
 @app.route("/cracking/wps/<bssid>")
 def wps_start(bssid):
