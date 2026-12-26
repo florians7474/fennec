@@ -36,6 +36,7 @@ crack_state = {
 _lock = threading.Lock()
 _proc = None
 _worker = None
+_stop_phase = "not-requested"
 
 RE_TESTES = re.compile(r"(\d+)/(\d+)\s+keys tested\s+\(([\d.]+)\s*k/s\)")
 RE_CANDIDAT = re.compile(r"Current passphrase:\s*(.*\S)")
@@ -541,27 +542,84 @@ def activity_observation():
         return None
 
 
-def stop(*, wait_timeout=0.0):
-    global _proc
-    try:
-        if _proc and _proc.poll() is None:
-            _proc.terminate()
-    except Exception:
-        return False
-    crack_state["active"] = False
-    crack_state["stopped"] = True
-    confirmed = activity_observation() is False
-    # An explicit Stop request may allow a short, bounded grace period for
-    # the tracked process and worker to exit. No second signal or restart.
-    # Other callers keep the existing immediate observation by default.
-    if not confirmed and wait_timeout > 0:
-        deadline = time.monotonic() + min(wait_timeout, 2.0)
+def stop_observation():
+    """Only process lifecycle metadata; never command lines or session data."""
+    worker, proc = _worker, _proc
+    observation = {"worker": "absent", "child": "absent", "pid": None,
+                   "phase": _stop_phase}
+    if worker is not None:
+        try:
+            observation["worker"] = "running" if worker.is_alive() else "exited"
+        except Exception:
+            observation["worker"] = "unknown"
+    if proc is not None:
+        try:
+            pid = proc.pid
+            if type(pid) is int and pid > 1:
+                observation["pid"] = pid
+        except Exception:
+            pass
+        try:
+            observation["child"] = "running" if proc.poll() is None else "exited"
+        except Exception:
+            observation["child"] = "unknown"
+    return observation
+
+
+def _wait_stop(timeout, proc):
+    def idle():
+        if activity_observation() is not False:
+            return False
+        # The first tracked handle must also have exited, even if the global
+        # reference changed while cancellation was pending.
+        try:
+            return proc is None or proc.poll() is not None
+        except Exception:
+            return False
+
+    confirmed = idle()
+    if not confirmed and timeout > 0:
+        deadline = time.monotonic() + min(timeout, 2.0)
         while not confirmed:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             time.sleep(min(0.05, remaining))
-            confirmed = activity_observation() is False
+            confirmed = idle()
+    return confirmed
+
+
+def stop(*, wait_timeout=0.0):
+    global _stop_phase
+    proc = _proc
+    _stop_phase = "graceful"
+    # Explicit cancellation requests mark the activity stopped before signaling.
+    # Preserve the immediate, non-escalating behavior of other callers.
+    if wait_timeout > 0:
+        crack_state["active"] = False
+        crack_state["stopped"] = True
+    try:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+    except Exception:
+        _stop_phase = "signal-error"
+        if wait_timeout > 0:
+            crack_state["finished"] = False
+            crack_state["message"] = "Stop unconfirmed"
+        return False
+    crack_state["active"] = False
+    crack_state["stopped"] = True
+    confirmed = _wait_stop(wait_timeout, proc)
+    # After an explicit Stop only, escalate against the very same tracked
+    # child if it remains alive. Never signal by process name or group.
+    if not confirmed and wait_timeout > 0 and proc is not None:
+        try:
+            if _proc is proc and proc.poll() is None:
+                _stop_phase = "force-requested"
+                proc.kill()
+                confirmed = _wait_stop(2.0, proc)
+        except Exception:
+            _stop_phase = "force-error"
     crack_state["finished"] = confirmed
     crack_state["message"] = "Stopped" if confirmed else "Stop unconfirmed"
     return confirmed

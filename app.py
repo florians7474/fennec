@@ -2211,7 +2211,13 @@ def wps_stop():
 
 @app.route("/cracking/stop")
 def crack_stop():
-    if raton_engine.stop(wait_timeout=2.0) is True:
+    before = raton_engine.stop_observation()
+    acknowledged = raton_engine.stop(wait_timeout=2.0) is True
+    after = raton_engine.stop_observation()
+    print("Sly stop diagnostic: " + json.dumps(
+        {"before": before, "after": after, "acknowledged": acknowledged},
+        sort_keys=True), flush=True)
+    if acknowledged:
         states = _activity_states()
         _activity_transition.confirm_stop("cracking", states)
         sly_history_event("local", "end")

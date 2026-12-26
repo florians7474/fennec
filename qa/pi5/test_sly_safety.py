@@ -1,8 +1,13 @@
 """Offline checks of defensive observations and journal summaries only.
-No application import, live process, credential store or device operations.
+No application import, credential store or device operations.
+The stop regression uses an inert local Python child only.
 """
 import ast
 import importlib.util
+import json
+import subprocess
+import sys
+import time
 import os
 from pathlib import Path
 import threading
@@ -25,8 +30,9 @@ def isolate(filename,names,env):
 class Observation(unittest.TestCase):
     def fixture(self,flag=False,worker=None,proc=None):
         state={"active":flag,"finished":False,"stopped":False}
-        env=isolate("raton_engine.py",{"activity_observation","stop"},
-                    dict(crack_state=state,_worker=worker,_proc=proc))
+        env=isolate("raton_engine.py",{"activity_observation","stop_observation","_wait_stop","stop"},
+                    dict(crack_state=state,_worker=worker,_proc=proc,
+                         _stop_phase="not-requested",time=time))
         return env,state
     def test_idle_only_when_all_known_idle(self):
         env,_=self.fixture()
@@ -77,8 +83,9 @@ class Observation(unittest.TestCase):
         env,state,proc,now=self.delayed_fixture(10)
         self.assertIs(env['stop'](wait_timeout=20.0),False)
         self.assertFalse(state['finished'])
-        self.assertAlmostEqual(now[0],2.0)
+        self.assertAlmostEqual(now[0],4.0)
         proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
     def test_explicit_stop_unknown_at_deadline_is_not_idle(self):
         env,state,proc,now=self.delayed_fixture(0.1,unknown=True)
         self.assertIs(env['stop'](wait_timeout=2.0),False)
@@ -91,10 +98,81 @@ class Observation(unittest.TestCase):
         self.assertFalse(state['finished'])
         self.assertEqual(now[0],0.0)
         proc.terminate.assert_called_once()
+        proc.kill.assert_not_called()
+
+
+    def test_explicit_stop_does_not_escalate_after_child_exit(self):
+        env,state,proc,now=self.delayed_fixture(0.1,unknown=True)
+        self.assertIs(env['stop'](wait_timeout=2.0),False)
+        proc.kill.assert_not_called()
+
+    def test_explicit_stop_does_not_signal_replaced_child(self):
+        env,state,proc,now=self.delayed_fixture(10)
+        replacement=Mock()
+        replacement.poll.return_value=None
+        def wait(duration):
+            now[0]+=duration
+            env['_proc']=replacement
+        env['time'].sleep=wait
+        self.assertIs(env['stop'](wait_timeout=0.1),False)
+        proc.kill.assert_not_called()
+        replacement.kill.assert_not_called()
+        replacement.terminate.assert_not_called()
+
+    def test_explicit_stop_does_not_confirm_lost_live_reference(self):
+        env,state,proc,now=self.delayed_fixture(10)
+        def wait(duration):
+            now[0]+=duration
+            env['_proc']=None
+            env['_worker']=None
+        env['time'].sleep=wait
+        self.assertIs(env['stop'](wait_timeout=0.1),False)
+        self.assertFalse(state['finished'])
+        proc.kill.assert_not_called()
+
+    def test_explicit_stop_failed_force_is_not_confirmed(self):
+        env,state,proc,now=self.delayed_fixture(10)
+        proc.kill.side_effect=OSError
+        self.assertIs(env['stop'](wait_timeout=0.1),False)
+        self.assertFalse(state['finished'])
+        self.assertEqual(env['stop_observation']()['phase'],'force-error')
+
+    def test_actual_stop_unblocks_reader_of_inert_child(self):
+        # This fixture deliberately ignores TERM and retains its stdout pipe.
+        # It executes no networking, audit operation or application code.
+        proc=subprocess.Popen([sys.executable,'-c',
+            'import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+            'print("ready",flush=True); time.sleep(20)'],
+            stdout=subprocess.PIPE)
+        worker=None
+        try:
+            self.assertEqual(proc.stdout.readline(),b'ready\n')
+            worker=threading.Thread(target=proc.stdout.read,daemon=True)
+            worker.start()
+            env,state=self.fixture(flag=True,worker=worker,proc=proc)
+            self.assertIs(env['stop'](),False)
+            self.assertIsNone(proc.poll())
+            self.assertTrue(worker.is_alive())
+            self.assertIs(env['stop'](wait_timeout=0.1),True)
+            self.assertIsNotNone(proc.poll())
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(state['finished'])
+            self.assertEqual(env['stop_observation'](),
+                {'worker':'exited','child':'exited','pid':proc.pid,
+                 'phase':'force-requested'})
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+            if worker is not None:
+                worker.join(5)
+            proc.stdout.close()
+
 
 class StopRoute(unittest.TestCase):
     def fixture(self,acknowledged,owner_state):
-        engine=SimpleNamespace(stop=Mock(return_value=acknowledged))
+        engine=SimpleNamespace(stop=Mock(return_value=acknowledged),
+            stop_observation=Mock(return_value={"worker":"exited","child":"exited","pid":123,"phase":"graceful"}))
         spec=importlib.util.spec_from_file_location('activity_safety',ROOT/'activity_safety.py')
         safety=importlib.util.module_from_spec(spec);spec.loader.exec_module(safety)
         gate=safety.TransitionLock()
@@ -104,12 +182,14 @@ class StopRoute(unittest.TestCase):
         states['cracking']=owner_state
         env=isolate('app.py',{'crack_stop'},dict(raton_engine=engine,
             _activity_transition=gate,_activity_states=Mock(return_value=states),
-            sly_history_event=Mock(),jsonify=lambda payload:payload))
+            sly_history_event=Mock(),jsonify=lambda payload:payload,json=json,print=Mock()))
         return env,gate,engine
     def test_confirmed_stop_only_clears_observed_idle_owner(self):
         env,gate,engine=self.fixture(True,'idle')
         self.assertEqual(env['crack_stop'](),{'ok':True,'owner_idle':True})
         engine.stop.assert_called_once_with(wait_timeout=2.0)
+        self.assertEqual(engine.stop_observation.call_count,2)
+        self.assertIn('"acknowledged": true',env["print"].call_args.args[0])
         self.assertFalse(gate.is_pending('cracking'))
         env['sly_history_event'].assert_called_once_with('local','end')
     def test_local_stop_does_not_claim_busy_or_unknown_owner_idle(self):
