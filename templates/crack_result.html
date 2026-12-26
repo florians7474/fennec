@@ -56,9 +56,8 @@
     .neutral { color:#8b949e; }
     .detail { font-size:13px; color:#c9d1d9; line-height:1.6; max-width:360px; }
     .detail .key { font-family:ui-monospace,Consolas,monospace; background:#161b22; border:1px solid #30363d; border-radius:6px; padding:2px 8px; }
-    .stopbtn { display:block; margin:14px auto 0; border:1px solid #da3633; color:#da3633;
-               background:none; border-radius:8px; padding:9px 20px; font-size:13px;
-               font-weight:600; cursor:pointer; }
+    .stopbtn { border:1px solid #da3633; color:#da3633; background:none; border-radius:8px;
+               padding:7px 12px; font-size:13px; font-weight:600; cursor:pointer; }
     .hide { display:none; }
     .back, .stopbtn, .btn, .tester, .wps, .exporter, .history, button, summary {
       min-height:44px; min-width:44px;
@@ -79,6 +78,7 @@
   <div class="topbar">
     <a class="back" href="/">&larr;</a>
     <div class="title">Cracking</div>
+    <button class="stopbtn" id="stopbtn" onclick="stopIt()">Stop</button>
   </div>
 
   <div class="body kiosk-scroll">
@@ -94,7 +94,6 @@
       <div class="bar"><i id="bar"></i></div>
       <div class="stats"><span id="tested">0 keys</span><span id="speed">0 k/s</span></div>
       <div class="try">testing: <span id="cand">…</span></div>
-<button class="stopbtn" id="stopbtn" onclick="stopIt()">Stop</button>
     </div>
 
     <div id="final" class="final hide">
@@ -221,6 +220,7 @@
         }
         if(e.finished && e.active===false){
           terminal=true;clearInterval(timer);hideSensitive();
+          el('stopbtn').classList.add('hide');
           el('stopnotice').textContent='';el('live').classList.add('hide');el('final').classList.remove('hide');
           const v=el('verdict'),d=el('detail');
           v.className='verdict neutral';
