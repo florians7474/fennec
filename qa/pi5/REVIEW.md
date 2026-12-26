@@ -42,3 +42,19 @@ The 12 additional recovery tests cover the power response contract with a fake s
 Both summary fallbacks handle raised I/O errors. They do not impose a deadline on a blocked Python call or guarantee that other apps remain accessible during a summary outage. The browser tests intercept all requests. They establish neither real Scoutchi–Echo exchange nor runtime independence.
 
 Before release, record a physical Pi 5 cold boot, panel orientation and touch accuracy, the offline error screen, lock and unlock, and recovery after a failed request. No board, live backend or real peripheral was used in this offline review. This is a self-review.
+
+## Scoped recovery follow-up on the same v1.4 branch
+
+The owner reported successful operation of the prior branch snapshot (`232305f`) on the Raspberry Pi 5. Per-case bench records were not supplied. This follow-up extends only the inert recovery view for an I/O failure in the home connection or summary provider. The local view offers existing PIN and system password settings links and a reload link. Remote and unspecified contexts offer only reload. No authentication guard, settings endpoint, application lifecycle logic or engine import was changed. The user interface does not expose app controls, inferred counts, or active indicators in this view. Full backend startup failure still uses the existing kiosk fallback.
+
+The 72 original assertions and the 12 recovery assertions are retained. The two architecture findings remain open. The additional four core checks cover the missing connection snapshot, local and remote links, and the default when locality is unspecified. The six display checks exercise mock navigation and focus on three screen sizes. They never submit real settings changes or open a real backend. Device validation of this follow-up is still pending.
+
+| Follow-up evidence | Result |
+|---|---:|
+| Original core suite (unchanged) | 34/36 |
+| Original display suite (unchanged) | 36/36 |
+| Previous recovery suite (unchanged) | 12/12 |
+| Recovery settings, new synthetic checks | 4/4 |
+| Recovery display, new synthetic checks | 6/6 |
+
+Every previously passing test still passes. The new core checks detect the original missing connection-fallback and local settings-link defects on `232305f` (one error and two failed subcases on that snapshot). On the follow-up all pass. The original source-architecture tests remain unchanged and continue to report the two known failures. No claim is made of full application or process isolation.

@@ -923,12 +923,12 @@ def home():
     # First-run onboarding on the touchscreen: if the Pi is offline, send the
     # kiosk straight to the Wi-Fi setup screen (unless skipped this boot). Only
     # on localhost, so remote web users are never forced into it.
-    connection = connection_state()
-    if (request.remote_addr in ("127.0.0.1", "::1")
-            and connection["type"] is None
-            and not session.get("wifi_setup_skipped")):
-        return redirect(url_for("setup_wifi"))
     try:
+        connection = connection_state()
+        if (request.remote_addr in ("127.0.0.1", "::1")
+                and connection["type"] is None
+                and not session.get("wifi_setup_skipped")):
+            return redirect(url_for("setup_wifi"))
         active_mode = app_state["active_mode"]
         # Sly runs in a thread, not a service: the dot follows the engine's real state.
         if active_mode == "cracking" and not raton_engine.crack_state.get("active"):
@@ -952,7 +952,7 @@ def home():
     except OSError:
         # Never pass a partial snapshot to the interactive view. Do not retry
         # operations, change lifecycle state or present an unavailable count as 0.
-        return render_template("home.html", summary_unavailable=True)
+        return render_template("home.html", summary_unavailable=True, local=_is_local())
     return render_template("home.html", active=active_mode,
                            connection=connection, echo_count=echo_count,
                            crashed=crashed, local=_is_local())

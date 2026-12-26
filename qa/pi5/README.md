@@ -32,3 +32,12 @@ The supplied baseline contains the first run of each group on v1.3. See [the v1.
     python3 -B qa/pi5/check_imports.py .
 
 This probe only evaluates the direct, unconditional local import statements with dummy modules. It never loads their implementation. It explains the single eager-import policy finding. Do not add its six trials to the suite count.
+
+## Recovery settings on v1.4
+
+Run the additional inert-view tests without importing the live backend.
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_recovery_settings.py
+    FENNEC_ROOT=. python3 -B qa/pi5/recovery_display.py
+
+The second command uses the same Chromium and Jinja interpreter options as the earlier display tests. It checks link bounds, keyboard focus and mocked GET navigation on local and remote recovery fixtures at three viewport sizes. Real setting mutations, engine loading, and hardware are outside these tests.
