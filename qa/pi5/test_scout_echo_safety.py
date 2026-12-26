@@ -135,6 +135,22 @@ class EchoData(unittest.TestCase):
         self.assertFalse(result["source_available"])
         log.assert_called_once_with("unavailable",0)
 
+    def test_unavailable_register_does_not_block_passive_view(self):
+        class RegisterUnavailable(Exception):
+            pass
+        provider = Mock(return_value={})
+        env = extract("app.py", {"map_view"},
+                      dict(load_whitelist=Mock(side_effect=RegisterUnavailable),
+                           allowed_store=SimpleNamespace(Unavailable=RegisterUnavailable),
+                           load_wardrive=provider,
+                           raton_engine=SimpleNamespace(load_verdicts=lambda:{}),
+                           read_handshakes=lambda:[],log_echo_health=Mock(),
+                           render_template=lambda page,**kw:kw))
+        result = env["map_view"]()
+        self.assertFalse(result["whitelist_available"])
+        self.assertTrue(result["source_available"])
+        provider.assert_called_once()
+
     def test_public_offline_prefetch_refused(self):
         env = extract("app.py", {"tiles_save", "tiles_status"},
                       dict(jsonify=lambda **kw:kw))

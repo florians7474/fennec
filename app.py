@@ -30,6 +30,7 @@ from activity_safety import TransitionLock, local_states, refusal, owner_for_uni
 from activity_history import summarize_sessions
 import sentry_store
 import power_store
+import allowed_store
 import secrets
 
 app = Flask(__name__)
@@ -46,7 +47,7 @@ def _asset_version():
         v = int(os.path.getmtime(os.path.join(app.static_folder, "keyboard.js")))
     except Exception:
         v = 0
-    return {"asset_v": v}
+    return {"asset_v": v, "network_form_token": _allowed_token}
 
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -97,11 +98,24 @@ def _save(file, data):
     with open(file, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
+_whitelist_lock = threading.RLock()
+_scan_lock = threading.RLock()
+
+
 def load_whitelist():
-    return _load(WHITELIST_FILE)
+    with _whitelist_lock:
+        return allowed_store.read(WHITELIST_FILE)
+
 
 def save_whitelist(networks):
-    _save(WHITELIST_FILE, networks)
+    with _whitelist_lock:
+        allowed_store.write(WHITELIST_FILE, networks)
+
+
+@app.errorhandler(allowed_store.Unavailable)
+def _allowed_unavailable(error):
+    # Other consumers must never mistake an unreadable register for an empty one.
+    return "Allowed networks unavailable. Existing data was not silently replaced.", 503
 
 def load_mine():
     return sentry_store.load(MINE_FILE, "mine")[0]
@@ -111,10 +125,13 @@ def save_mine(ids):
     sentry_store.replace(MINE_FILE, "mine", ids, revision)
 
 def load_scan():
-    return _load(SCAN_FILE)   # last saved direct scan
+    with _scan_lock:
+        return power_store.read(SCAN_FILE, [], list)
+
 
 def save_scan(networks):
-    _save(SCAN_FILE, networks)
+    with _scan_lock:
+        power_store.write(SCAN_FILE, networks)
 
 # ---------- Device settings (per-Pi state, not in the repo) ----------
 
@@ -1288,7 +1305,9 @@ def direct_scan():
             capture_output=True, text=True, timeout=25
         )
     except Exception:
-        return []
+        raise power_store.Unavailable("Scan not confirmed") from None
+    if res.returncode != 0:
+        raise power_store.Unavailable("Scan not confirmed")
     networks = {}
     for line in res.stdout.splitlines():
         fields = re.split(r"(?<!\\):", line)
@@ -1304,6 +1323,8 @@ def direct_scan():
         except ValueError:
             dbm = None
         networks[bssid] = {"name": ssid or "(hidden)", "bssid": bssid, "signal": dbm}
+    if res.stdout.strip() and not networks:
+        raise power_store.Unavailable("Scan results not confirmed")
     return sorted(networks.values(), key=lambda r: -(r["signal"] if r["signal"] is not None else -999))
 
 @app.route("/mode/<name>")
@@ -1997,12 +2018,13 @@ def crack_gpu(bssid):
 def crack_status():
     e = raton_engine.crack_state
     if e.get("found") and e.get("key") and not e.get("saved"):
-        networks = load_whitelist()
-        for r in networks:
-            if r["bssid"] == e.get("bssid"):
-                r["key"] = e["key"]
-                break
-        save_whitelist(networks)
+        with _whitelist_lock:
+            networks = load_whitelist()
+            for r in networks:
+                if r["bssid"] == e.get("bssid"):
+                    r["key"] = e["key"]
+                    break
+            save_whitelist(networks)
         e["saved"] = True
     observed = raton_engine.activity_observation()
     snapshot = dict(e)
@@ -2072,12 +2094,13 @@ def wps_state():
         pass
     # On success, write the recovered key into the whitelist once.
     if res.get("status") == "found" and res.get("psk"):
-        nets = load_whitelist()
-        for r in nets:
-            if r["bssid"].upper() == str(res.get("bssid", "")).upper() and r.get("key") != res["psk"]:
-                r["key"] = res["psk"]
-                save_whitelist(nets)
-                break
+        with _whitelist_lock:
+            nets = load_whitelist()
+            for r in nets:
+                if r["bssid"].upper() == str(res.get("bssid", "")).upper() and r.get("key") != res["psk"]:
+                    r["key"] = res["psk"]
+                    save_whitelist(nets)
+                    break
     if active is False:
         sly_history_event("wps", "end")
     return sly_private_response(dict(active=active, status=res.get("status"),
@@ -2176,7 +2199,13 @@ def _risk_level(enc, wps):
 
 @app.route("/map")
 def map_view():
-    seen = {r["bssid"].upper() for r in load_whitelist()}
+    try:
+        seen = {r["bssid"].upper() for r in load_whitelist()}
+        whitelist_available = True
+    except allowed_store.Unavailable:
+        # Passive observations remain readable when the separate register fails.
+        seen = set()
+        whitelist_available = False
     wd = load_wardrive()
     source_available = getattr(wd, "available", True)
     wd_up = {k.upper(): v for k, v in wd.items()}  # for enc/wps lookup by BSSID
@@ -2241,7 +2270,8 @@ def map_view():
     log_echo_health(len(wd) if source_available else "unavailable", sans_position)
     return render_template("map.html", points=list(pts.values()),
                            sans_position=sans_position,
-                           source_available=source_available)
+                           source_available=source_available,
+                           whitelist_available=whitelist_available)
 
 
 # ---------- Offline map tiles ----------
@@ -2917,82 +2947,181 @@ def scoutchi_toggle():
 
 # ---------- Whitelist (routes) ----------
 
+_ALLOWED_MESSAGES = {
+    "added": "Network added.",
+    "updated": "Network updated.",
+    "duplicate": "Network is already allowed. Existing details were kept.",
+    "removed": "Network removed.",
+    "cleared": "Allowed networks cleared.",
+    "scan-cleared": "Selected list cleared.",
+    "scan-failed": "Scan not confirmed. Showing the last saved results.",
+    "clear-failed": "Clear not confirmed. Check the existing data.",
+}
+
+
+def _allowed_token():
+    token = session.get("allowed_token")
+    if not isinstance(token, str):
+        token = secrets.token_hex(32)
+        session["allowed_token"] = token
+    return token
+
+
+def _check_allowed_token():
+    token = session.get("allowed_token")
+    supplied = request.form.get("allowed_token", "")
+    if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", supplied)
+            or not hmac.compare_digest(token, supplied)):
+        abort(403, description="Open Allowed networks again and retry.")
+
+
+def _allowed_view(message=None, status=200):
+    try:
+        nets = load_whitelist()
+        nets.sort(key=lambda r: (0 if r.get("key") else 1, (r.get("name") or "").lower()))
+        available = True
+    except allowed_store.Unavailable:
+        nets = []
+        available = False
+        message = "Allowed networks unavailable. Existing data was not silently replaced."
+        status = 503
+    return render_template("whitelist_page.html", networks=nets, available=available,
+                           message=message, allowed_token=_allowed_token()), status
+
+
+def _allowed_destination(notice, back="", source="direct"):
+    if back == "scan":
+        return redirect(url_for("scan", source="captures" if source == "captures" else "direct",
+                                notice=notice), code=303)
+    return redirect(url_for("whitelist_page", notice=notice), code=303)
+
+
 @app.route("/whitelist")
 def whitelist_page():
-    # Networks that already have a saved key come first, then alphabetical.
-    nets = load_whitelist()
-    nets.sort(key=lambda r: (0 if r.get("key") else 1, (r.get("name") or "").lower()))
-    return render_template("whitelist_page.html", networks=nets)
+    return _allowed_view(_ALLOWED_MESSAGES.get(request.args.get("notice")))
+
 
 @app.route("/whitelist/add", methods=["POST"])
 def whitelist_add():
-    name = request.form.get("name", "").strip()
-    bssid = request.form.get("bssid", "").strip().upper()
-    key = request.form.get("key", "").strip()
+    _check_allowed_token()
+    name = request.form.get("name", "")
+    key = request.form.get("key", "")
     back = request.form.get("back", "")
     source = request.form.get("source", "direct")
-    if bssid:
-        networks = load_whitelist()
-        if not any(r["bssid"] == bssid for r in networks):
+    try:
+        bssid = allowed_store.identifier(request.form.get("bssid"))
+    except ValueError:
+        return _allowed_view("Enter a valid BSSID.", 400)
+    try:
+        with _whitelist_lock:
+            networks = load_whitelist()
+            if any(r["bssid"] == bssid for r in networks):
+                return _allowed_destination("duplicate", back, source)
             entry = {"name": name or "Unnamed", "bssid": bssid}
             if key:
                 entry["key"] = key
             networks.append(entry)
             save_whitelist(networks)
-    if back == "scan":
-        return redirect(url_for("scan", source=source))
-    return redirect(url_for("whitelist_page"))
+    except allowed_store.Unavailable:
+        return _allowed_view("Network update not confirmed. Check the existing data.", 503)
+    return _allowed_destination("added", back, source)
+
 
 @app.route("/whitelist/edit", methods=["POST"])
 def whitelist_edit():
-    bssid = request.form.get("bssid", "").strip().upper()
-    name = request.form.get("name", "").strip()
-    key = request.form.get("key", "").strip()
-    networks = load_whitelist()
-    for r in networks:
-        if r["bssid"] == bssid:
-            r["name"] = name or r.get("name", "Unnamed")
-            if key:
-                r["key"] = key
-            else:
-                r.pop("key", None)
-            break
-    save_whitelist(networks)
-    return redirect(url_for("whitelist_page"))
+    _check_allowed_token()
+    try:
+        bssid = allowed_store.identifier(request.form.get("bssid"))
+    except ValueError:
+        return _allowed_view("Enter a valid BSSID.", 400)
+    try:
+        with _whitelist_lock:
+            networks = load_whitelist()
+            row = next((r for r in networks if r["bssid"] == bssid), None)
+            if row is None:
+                return _allowed_view("Network no longer exists.", 404)
+            name = request.form.get("name")
+            if name:
+                row["name"] = name
+            if "key" in request.form:
+                key = request.form["key"]
+                if key:
+                    row["key"] = key
+                else:
+                    row.pop("key", None)
+            save_whitelist(networks)
+    except allowed_store.Unavailable:
+        return _allowed_view("Network update not confirmed. Check the existing data.", 503)
+    return _allowed_destination("updated")
 
-@app.route("/whitelist/remove/<bssid>")
+
+@app.route("/whitelist/remove/<bssid>", methods=["POST"])
 def whitelist_remove(bssid):
-    networks = [r for r in load_whitelist() if r["bssid"] != bssid]
-    save_whitelist(networks)
-    if app_state["network"] and app_state["network"]["bssid"] == bssid:
-        app_state["network"] = None
-    return redirect(url_for("whitelist_page"))
+    _check_allowed_token()
+    try:
+        bssid = allowed_store.identifier(bssid)
+    except ValueError:
+        return _allowed_view("Enter a valid BSSID.", 400)
+    try:
+        with _whitelist_lock:
+            previous = load_whitelist()
+            networks = [r for r in previous if r["bssid"] != bssid]
+            if len(networks) == len(previous):
+                return _allowed_view("Network no longer exists.", 404)
+            save_whitelist(networks)
+            if app_state["network"] and app_state["network"]["bssid"].upper() == bssid:
+                app_state["network"] = None
+    except allowed_store.Unavailable:
+        return _allowed_view("Removal not confirmed. Check the existing data.", 503)
+    return _allowed_destination("removed")
 
-@app.route("/whitelist/reset")
+
+@app.route("/whitelist/reset", methods=["POST"])
 def whitelist_reset():
-    save_whitelist([])
-    app_state["network"] = None
-    source = request.args.get("source")
-    if source:
-        return redirect(url_for("scan", source=source))
-    return redirect(url_for("whitelist_page"))
+    _check_allowed_token()
+    try:
+        with _whitelist_lock:
+            save_whitelist([])
+            app_state["network"] = None
+    except allowed_store.Unavailable:
+        return _allowed_view("Clear not confirmed. Check the existing data.", 503)
+    return _allowed_destination("cleared")
+
 
 @app.route("/scan")
 def scan():
     source = request.args.get("source", "direct")
+    message = _ALLOWED_MESSAGES.get(request.args.get("notice"))
     if source == "captures":
         networks = read_handshakes()
     else:
         source = "direct"
         if request.args.get("rescan"):
-            save_scan(direct_scan())
+            try:
+                with _scan_lock:
+                    save_scan(direct_scan())
+            except power_store.Unavailable:
+                return redirect(url_for("scan", source="direct", notice="scan-failed"))
             return redirect(url_for("scan", source="direct"))
-        networks = load_scan()
-    seen = {r["bssid"] for r in load_whitelist()}
-    return render_template("scan.html", networks=networks, seen=seen, source=source)
+        try:
+            networks = load_scan()
+        except power_store.Unavailable:
+            networks = []
+            message = "Saved scan results unavailable."
+    try:
+        seen = {r["bssid"] for r in load_whitelist()}
+        available = True
+    except allowed_store.Unavailable:
+        seen = set()
+        available = False
+        message = "Allowed networks unavailable. No changes can be made to the register."
+    return render_template("scan.html", networks=networks, seen=seen, source=source,
+                           message=message, available=available, allowed_token=_allowed_token())
 
-@app.route("/scan/vider/<source>")
+
+@app.route("/scan/vider/<source>", methods=["POST"])
 def scan_clear(source):
+    _check_allowed_token()
     if source == "captures":
         try:
             subprocess.run(
@@ -3000,10 +3129,15 @@ def scan_clear(source):
                 check=True, capture_output=True, timeout=20,
             )
         except Exception:
-            pass
-        return redirect(url_for("scan", source="captures"))
-    save_scan([])
-    return redirect(url_for("scan", source="direct"))
+            return redirect(url_for("scan", source="captures", notice="clear-failed"), code=303)
+    elif source == "direct":
+        try:
+            save_scan([])
+        except power_store.Unavailable:
+            return redirect(url_for("scan", source="direct", notice="clear-failed"), code=303)
+    else:
+        abort(404)
+    return redirect(url_for("scan", source=source, notice="scan-cleared"), code=303)
 
 @app.route("/rotate/toggle", methods=["POST"])
 def rotate_toggle():

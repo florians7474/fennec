@@ -94,7 +94,7 @@
     <a class="back" href="/" aria-label="Back to home">&larr;</a>
     <button class="savezone" id="savezone" type="button" aria-expanded="false" onclick="showOffline()">Offline</button>
     <div class="gpsbadge" id="gpsbadge" role="status">GPS&hellip;</div>
-    <div class="snapshotnote{% if not (source_available|default(true)) %} warn{% endif %}" role="status">{% if not (source_available|default(true)) %}Observation data unavailable. Other records may be older.{% else %}Snapshot at page load. Records may be older.{% endif %}</div>
+    <div class="snapshotnote{% if not (source_available|default(true)) or not (whitelist_available|default(true)) %} warn{% endif %}" role="status">{% if not (source_available|default(true)) %}Observation data unavailable. Other records may be older.{% else %}Snapshot at page load. Records may be older.{% endif %}{% if not (whitelist_available|default(true)) %} Allowed list unavailable; authorization status unverified.{% endif %}</div>
     <div class="offline-notice" id="offlineNotice" role="status" hidden>Cached map tiles remain available. Offline area downloads are disabled.</div>
     <div id="map"></div>
 
@@ -209,7 +209,7 @@
       if(p.verdict) line('span','Prior assessment recorded; not proof of security.');
       if(p.autorise) line('span','in whitelist','ok');
       if(feedback) line('span',feedback,'ko');
-      if(!p.autorise){
+      if(!p.autorise && {{ (whitelist_available|default(true))|tojson }}){
         const button=document.createElement('button'); button.type='button';
         button.textContent=feedback?'retry':'add to whitelist';
         button.addEventListener('click',()=>addToWhitelist(i,button));
@@ -222,7 +222,7 @@
       const p=points[i], m=marqueurs[i];
       if(button.disabled) return;
       button.disabled=true;
-      const body=new URLSearchParams({name:p.name,bssid:p.bssid});
+      const body=new URLSearchParams({name:p.name,bssid:p.bssid,allowed_token:{{ (network_form_token() if network_form_token is defined else "")|tojson }}});
       fetch('/whitelist/add',{
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body.toString()
       }).then(r=>{

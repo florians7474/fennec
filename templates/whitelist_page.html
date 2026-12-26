@@ -79,6 +79,32 @@
       padding:9px 14px; font-size:13px; font-weight:600; cursor:pointer;
     }
     .map .danger { background:#da3633; }
+
+    .back,.scan-btn,.editer,.retirer,.plus,.pied button,.map button {
+      min-width:40px; min-height:40px; display:inline-flex; align-items:center;
+      justify-content:center; cursor:pointer;
+    }
+    .editer,.retirer,.pied button { background:transparent; border:0; border-radius:8px; }
+    .pied button { color:#e6edf3; font-size:12px; padding:4px 14px; }
+    .pied { padding:2px 0; }
+    .list { min-height:0; }
+    .rnom { overflow-wrap:anywhere; }
+    .message { flex:0 0 auto; padding:4px 12px; font-size:12px; color:#f0b76b;
+      background:#21262d; overflow-wrap:anywhere; }
+    .modal { inset:0; width:100%; height:100%; align-items:flex-start; justify-content:center; }
+    .map { margin:8px; max-width:calc(100% - 16px); max-height:calc(100% - 16px); overflow:auto; }
+    .map .lines { flex-wrap:wrap; }
+    html[data-portrait] .topbar .title { visibility:visible!important; font-size:14px; }
+
+    .ajout input { min-width:0; min-height:38px; }
+    .ajout input[name="bssid"],.ajout input[name="key"] { flex:1 1 160px; }
+    .ajout button { min-height:40px; }
+    #modalEdit .lines { order:-1; margin:0; justify-content:space-between; }
+    .map .annuler,.map .valider { min-height:40px; }
+    html[data-portrait] .ajout input[name="name"] { flex:1 1 100%; }
+    html[data-portrait] .ajout input[name="bssid"] { flex:1 1 100%; }
+    html[data-portrait] .ajout input[name="key"] { flex:1 1 130px; }
+    .keyboard-hint { color:#8b949e; font-size:11px; }
   </style>
 </head>
 <body>
@@ -88,8 +114,11 @@
     <a class="scan-btn" href="/scan?source=direct&rescan=1">Scan</a>
   </div>
 
+  {% if message %}<div class="message" role="status">{{ message }}</div>{% endif %}
   <div class="list">
-    {% if networks %}
+    {% if available is defined and not available %}
+      <div class="vide">Saved networks could not be read.</div>
+    {% elif networks %}
       {% for r in networks %}
       <div class="line">
         <div class="info">
@@ -100,7 +129,7 @@
                 <a class="editer" href="#"
            onclick='openEdit("{{ r.bssid }}", {{ r.name|tojson }}, {{ (r.key or "")|tojson }}); return false;'
            title="Edit">&#9998;</a>
-        <a class="retirer" href="/whitelist/remove/{{ r.bssid }}" title="Remove">&times;</a>
+        <button type="button" class="retirer" onclick='openConfirm({{ ("/whitelist/remove/" ~ r.bssid)|tojson }}, "Remove this network?")' title="Remove" aria-label="Remove network">&times;</button>
       </div>
       {% endfor %}
     {% else %}
@@ -108,7 +137,9 @@
     {% endif %}
   </div>
 
+  {% if available is not defined or available %}
   <form class="ajout" method="post" action="/whitelist/add">
+    <input type="hidden" name="allowed_token" value="{{ allowed_token }}">
     <input type="text" name="name" placeholder="Name (e.g. Home)">
     <input type="text" name="bssid" placeholder="AA:BB:CC:DD:EE:FF" required>
     <input type="text" name="key" placeholder="Wi-Fi key (optional)">
@@ -116,16 +147,20 @@
   </form>
 
   <div class="pied">
-    <a href="#" onclick="openConfirm('/whitelist/reset'); return false;">Clear all</a>
+    <button type="button" onclick="openConfirm('/whitelist/reset', 'Clear all allowed networks?')">Clear all</button>
   </div>
+
+  {% endif %}
 
   <div class="modal" id="modalEdit">
     <form class="map" method="post" action="/whitelist/edit">
+      <input type="hidden" name="allowed_token" value="{{ allowed_token }}">
       <h3>Edit network</h3>
       <div class="sous" id="editBssidLabel"></div>
       <input type="hidden" name="bssid" id="editBssid">
       <input type="text" name="name" id="editNom" placeholder="Name">
       <input type="text" name="key" id="editCle" placeholder="Wi-Fi key (empty = remove)">
+      <div class="keyboard-hint">Tap Done to close the keyboard.</div>
       <div class="lines">
         <button type="button" class="annuler" onclick="closeEdit()">Cancel</button>
         <button type="submit" class="valider">Save</button>
@@ -134,20 +169,23 @@
   </div>
 
   <div class="modal" id="modalConfirm">
-    <div class="map">
-      <h3>Clear everything?</h3>
+    <form class="map" id="confirmForm" method="post">
+      <input type="hidden" name="allowed_token" value="{{ allowed_token }}">
+      <h3 id="confirmTitle">Confirm removal</h3>
       <div class="lines">
         <button type="button" class="annuler" onclick="closeConfirm()">Cancel</button>
-        <button type="button" class="valider danger" onclick="confirmAction()">Clear all</button>
+        <button type="submit" class="valider danger">Confirm</button>
       </div>
-    </div>
+    </form>
   </div>
 
   <script>
-    var confirmUrl = null;
-    function openConfirm(url){ confirmUrl = url; document.getElementById('modalConfirm').classList.add('on'); }
+    function openConfirm(url, label){
+      document.getElementById('confirmForm').action = url;
+      document.getElementById('confirmTitle').textContent = label;
+      document.getElementById('modalConfirm').classList.add('on');
+    }
     function closeConfirm(){ document.getElementById('modalConfirm').classList.remove('on'); }
-    function confirmAction(){ if(confirmUrl){ window.location.href = confirmUrl; } }
 
     function openEdit(bssid, name, key){
       document.getElementById('editBssid').value = bssid;

@@ -188,3 +188,21 @@ writes, malformed data, concurrent metadata edits, deny-only cache/context
 checks, failed local edits, historical indicators and responsive navigation.
 Nothing runs a real scan, monitor, remote connection or DNS action.
 The backend suite is included in CI.
+
+
+## Allowed networks (v1.4)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_allowed_networks.py
+    FENNEC_ROOT=. python3 -B qa/pi5/allowed_display.py
+
+The registry tests use a small Flask app with the selected route functions,
+temporary JSON files, synthetic records, and mock providers. They cover
+validation, simultaneous edits, failed persistence, explicit mutation
+requests, stale scan-result handling and unchanged user-visible key fields.
+The browser suite simulates the 480 x 320 panel in all four orientations
+and two larger viewports with intercepted requests. No real scan, external
+command, captured data, network activity or board is involved. The first
+suite is included in CI; the display suite requires Playwright and Chromium.
+Existing data retention and key display behavior are unchanged. The service
+serializes changes within its single launcher process; a malformed existing
+register is reported rather than silently replaced.
