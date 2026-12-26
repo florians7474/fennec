@@ -5,12 +5,26 @@ import time
 import atexit
 import threading
 import socket
-import raton_engine
-import vigie_monitor
-import mole_engine
-import scoutchi_engine
-import hugin
-import hugin_msf
+# Keep the normal import order. If a feature cannot initialize, do not
+# enter the operational launcher with an incomplete set of dependencies.
+try:
+    import raton_engine
+    import vigie_monitor
+    import mole_engine
+    import scoutchi_engine
+    import hugin
+    import hugin_msf
+except Exception:
+    # Imported callers must still see the original failure. The direct Pi
+    # service entry point can instead display a local, inert recovery page.
+    if __name__ != "__main__":
+        raise
+    from startup_recovery import serve
+    import sys
+    print("Fennec startup unavailable: a component failed to load.",
+          file=sys.stderr, flush=True)
+    serve()
+    raise SystemExit(1)
 from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session, g, has_request_context
 from activity_safety import TransitionLock, local_states, refusal, owner_for_unit
 

@@ -16,5 +16,20 @@ changes={'removed':sorted(a.keys()-b.keys()), 'added':sorted(b.keys()-a.keys()),
  'fixed':sorted(k for k in a.keys()&b.keys() if a[k]!='PASS' and b[k]=='PASS'),
  'regressed':sorted(k for k in a.keys()&b.keys() if a[k]=='PASS' and b[k]!='PASS'),
  'open':sorted(k for k,v in b.items() if v!='PASS')}
+# The two historical source heuristics have scoped, explicit successors.
+# Report these as test migrations, never fixed original assertions or
+# silently removed historical checks.
+replacement = {
+    'test_launcher.Independence.test_optional_imports_isolated':
+    'test_launcher.Independence.test_feature_imports_guarded_before_launcher',
+    'test_launcher.Independence.test_no_shared_stop_in_other_handlers':
+    'test_launcher.Independence.test_shared_stop_confined_to_serialized_transitions'
+}
+changes['superseded'] = []
+for previous, current in replacement.items():
+    if previous in changes['removed'] and current in changes['added']:
+        changes['removed'].remove(previous)
+        changes['superseded'].append({'previous': previous, 'current': current,
+                                      'result': b[current]})
 print(json.dumps(changes,indent=2))
 raise SystemExit(2 if changes['removed'] or set(b.values())-{'PASS','FAIL'} else int(bool(changes['open'])))

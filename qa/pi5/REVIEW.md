@@ -122,3 +122,75 @@ All browser requests in the 19 new checks are mocked. Two selected new assertion
 | Total | 141/143 |
 
 Every previously passing assertion remains passing. The two unchanged source findings are the historical shared-stop heuristic (superseded by the clarified exclusivity rule) and the open mandatory-local-import finding. The two are retained visibly rather than hidden by changing the test count. Latest physical Pi 5 validation is pending.
+
+## Startup-failure boundary and architecture policy follow-up
+
+Baseline for this follow-up: `da4c86ff468724bce9bad594c9408e1847447497`.
+The historical two findings are distinct: a genuine launcher startup failure
+when a required feature module cannot load, and a zero-shared-stop source
+heuristic superseded by the owner's explicit exclusive-activity rule.
+
+### Decision
+
+Retain the normal import order and all existing runtime routes, engines,
+authentication, service control, stop/admission logic and passive Echo view.
+At the direct service entry point, any exception raised by the six feature
+imports prevents normal launcher initialization and enters a separate
+loopback-only, inert startup-failure response. HTTP 503 explicitly signals
+unavailability; the existing kiosk fallback remains applicable and its Retry
+link may reach the local recovery page. No activity can be initiated through
+this surface; all other paths and mutating requests are rejected. A restart
+after correcting the installation is required; the launcher does not
+automatically retry the failed components. Imported callers retain the
+original exception semantics. The service log receives a generic initial
+failure message without raw exception details. No new hardware-diagnostic
+feature, event collection or demonstration mode is introduced.
+
+This is a fail-closed startup boundary, **not** per-feature lazy loading or
+complete process isolation. Normal operation still requires the existing
+six imports to succeed; other applications (including the Echo consultation
+view) are not made available through the recovery surface. Errors outside
+the guarded import block remain subject to the earlier kiosk fallback.
+No guarantee is made about side effects of imports already completed,
+external processes, or full startup on a physical Raspberry Pi.
+
+The shared-stop heuristic is replaced by a scoped source assertion:
+every direct shared-stop caller must belong to the already serialized
+transition set, read-only views must not call it, and the admission lock
+must retain its acquire/release wiring. The existing mock stop and admission
+tests are unchanged and exercised separately. No production lifecycle
+changes were needed for this policy correction. A synthetic unregistered
+caller fails the new assertion. The old zero-stop test remains reproducible
+from the previous revision; its continued failure is not concealed or treated
+as an operational regression. The comparison tool labels both test migrations
+explicitly rather than reporting them as fixed original assertions.
+
+The normal feature-import order and fallback behavior are tested with inert
+module placeholders, including one missing component at a time (all six),
+an initialization error, an interrupt, and import-as-library behavior.
+The WSGI recovery response is checked in memory, and the listener is mocked
+to verify loopback binding. The new guard assertion fails on the previous
+snapshot. No network listener, live engine or operational activity is used
+by these tests. The current policy and recovery fixtures are also wired into CI.
+
+| Current local regression evidence | Pass / total |
+|---|---:|
+| Core, with two explicit test migrations | 36/36 |
+| Original display suite | 36/36 |
+| Earlier recovery suites | 22/22 |
+| Shared stop guard | 7/7 |
+| Exclusive activity admission (including passive Echo consultation with Scoutchi busy) | 23/23 |
+| Scoutchi display | 11/11 |
+| Central Journal display | 8/8 |
+| Startup recovery and current policy checks | 13/13 |
+| Total current test executions | 156/156 |
+
+The previous core suite was also executed without changing its assertions:
+35/36, with only the superseded zero-stop heuristic failing. This is separate
+historical comparison evidence, not an additional 36 tests in the current
+count. Every previously passing test retains its passing result. There are
+156 current test executions, including the deliberate CI repeat of the revised
+policy assertion. No physical Pi 5 boot, peripheral test, actual concurrent
+application operation, process exit or real Scoutchi–Echo exchange was
+performed. The runtime-independence requirement and latest device validation
+remain unverified. No tag or release is created by this follow-up.

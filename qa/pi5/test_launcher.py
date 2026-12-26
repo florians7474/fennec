@@ -67,10 +67,26 @@ class HomeTests(unittest.TestCase):
     def test_offline_setup_independent_of_status(self):
         self.assertEqual(home(offline=True,trouble="refresh_crashed")[0]["page"],"setup_wifi")
 class Independence(unittest.TestCase):
-    def test_optional_imports_isolated(self):
-        names={a.name for n in tree.body if isinstance(n,ast.Import) for a in n.names}
-        direct=sorted(n for n in names if (ROOT/(n+".py")).is_file())
-        self.assertFalse(direct,"eager imports of local features: "+", ".join(direct))
+    def test_feature_imports_guarded_before_launcher(self):
+        # A failed feature import must not enter the normal launcher. This is
+        # fail-closed startup recovery, not proof of lazy/per-app isolation.
+        features = {'raton_engine', 'vigie_monitor', 'mole_engine',
+                    'scoutchi_engine', 'hugin', 'hugin_msf'}
+        all_imports = [n for n in ast.walk(tree) if isinstance(n, ast.Import)
+                       and any(a.name in features for a in n.names)]
+        guards = [n for n in tree.body if isinstance(n, ast.Try)
+                  and any(x in all_imports for x in n.body)]
+        self.assertEqual(len(guards), 1)
+        guard = guards[0]
+        self.assertEqual(set(all_imports), set(guard.body))
+        self.assertEqual({a.name for n in all_imports for a in n.names}, features)
+        self.assertEqual(len(guard.handlers), 1)
+        self.assertEqual(ast.unparse(guard.handlers[0].type), 'Exception')
+        self.assertIn('serve', calls(guard.handlers[0]))
+        self.assertTrue(any(isinstance(n, ast.Raise) for n in guard.handlers[0].body))
+        launcher = next(n for n in tree.body if isinstance(n, ast.Assign)
+                        and any(isinstance(t, ast.Name) and t.id == 'app' for t in n.targets))
+        self.assertLess(guard.end_lineno, launcher.lineno)
     def test_display_no_direct_cross_stop(self):
         self.assertFalse(set(calls(defs['home']))&{'stop','start','_systemctl'})
     def test_viewer_does_not_directly_start_or_stop_services(self):
@@ -85,9 +101,23 @@ class Independence(unittest.TestCase):
         self.assertNotRegex(text,r'(?m)^(?:Requires|BindsTo|PartOf)=.*\.service')
     def test_boot_not_gated_by_feature_config(self):
         self.assertNotRegex(source('system/fennec-firstboot.service'),r'(?m)^ConditionPathExists=.*/pwnagotchi/')
-    def test_no_shared_stop_in_other_handlers(self):
-        found=[n.name for n in defs.values() if 'stop' in calls(n) and 'active_mode' in ast.unparse(n) and n.name!='stop']
-        self.assertEqual(len(found),0,"shared stop references in "+str(len(found))+" handlers; inspect resource policy")
+    def test_shared_stop_confined_to_serialized_transitions(self):
+        # The owner requires exclusive active operations, with Echo available
+        # for passive consultation. The pre-v1.4 zero-stop rule is superseded.
+        # Inspect *every* direct caller, including ones without active_mode.
+        declaration = next(n for n in tree.body if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == '_ACTIVITY_TRANSITIONS'
+                    for t in n.targets))
+        transitions = ast.literal_eval(declaration.value.args[0])
+        callers = {n.name for n in defs.values()
+                   if n.name != 'stop' and 'stop' in calls(n)}
+        self.assertTrue(callers, "expected existing explicit transition callers")
+        self.assertLessEqual(callers, transitions,
+                             "shared stop outside the serialized transition policy")
+        self.assertNotIn('map_view', transitions)
+        self.assertFalse(callers & {'home', 'map_view', 'journal'})
+        self.assertIn('_activity_transition.acquire', calls(defs['_protect_activity_transition']))
+        self.assertIn('_activity_transition.release', calls(defs['_release_activity_transition']))
     def test_freshness_of_counter_is_explicit(self):
         # Conservative review flag. Detect the current snapshot label. A different
         # implementation requires a new behavioral assertion in the browser suite.

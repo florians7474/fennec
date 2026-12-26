@@ -7,7 +7,7 @@ Use a trusted, disposable local copy. No update, installation on a board, admini
 
 Use Python 3.11+ on Linux with Bash, Jinja2 and Playwright's Python package and a compatible Chromium. Tested here with Jinja2 3.1.6 and Playwright 1.62.0. The optional CHROMIUM_PATH variable selects an installed Chromium binary. The optional JINJA_PYTHON variable selects a Python interpreter with Jinja2 for browser fixture rendering.
 
-From the repository root, use fresh report filenames outside the checkout. The baseline and the 72 original assertions are unchanged. The separate recovery tests supplement them.
+From the repository root, use fresh report filenames outside the checkout. The original v1.3 baseline remains unchanged. The current 72-check suite includes two explicitly migrated architecture assertions (see below); the other 70 assertions are unchanged. The separate recovery tests supplement them.
 
     python3 -B qa/pi5/run.py . --group core --out ../core-new.json
     python3 -B qa/pi5/run.py . --group display --out ../display-new.json
@@ -31,7 +31,7 @@ The supplied baseline contains the first run of each group on v1.3. See [the v1.
 
     python3 -B qa/pi5/check_imports.py .
 
-This probe only evaluates the direct, unconditional local import statements with dummy modules. It never loads their implementation. It explains the single eager-import policy finding. Do not add its six trials to the suite count.
+This probe now runs the same five mock-only ImportGuard tests as the startup-recovery suite below. It never loads feature implementations. Do not count this subset twice.
 
 ## Recovery settings on v1.4
 
@@ -59,3 +59,42 @@ The tests use only synthetic unit states, dummy systemd command results, in-memo
     FENNEC_ROOT=. python3 -B qa/pi5/scoutchi_display.py
 
 Use the same Chromium and Jinja interpreter options as the recovery display tests. The 19 browser checks use offline fixtures and mocked fetch responses exclusively. They cover unconfirmed, malformed, failed and late status responses, focus and disabled control behavior, state captions, reduced motion and responsive touch targets, plus the Journal's alert filter and confirmed, canceled, failed and duplicate clear requests. The clear request never deletes any real entries. No live activity is started or stopped. The new tests do not require hardware and do not exercise capture logic, operational engines, or data exchange. No diagnostic hardware feature or demonstration mode is included.
+
+
+## Startup recovery and current architecture policy (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_startup_recovery.py
+
+The launcher requires all six existing feature imports for normal operation.
+If one raises an exception at the direct service entry point, a loopback-only
+inert recovery surface responds with HTTP 503 rather than entering the normal
+launcher with incomplete dependencies. It exposes no application routes,
+records, settings or controls. The original kiosk failure/retry behavior
+continues to apply. Correct the underlying installation issue and restart
+the service to leave recovery; there is no automatic feature retry.
+
+The 13 supplemental checks use mocked module imports, an extracted import
+guard, in-memory WSGI requests, a mocked server constructor and synthetic
+source assertions. The tests do not bind a real network socket, load a live
+engine, or perform a real device action. They check all six simulated missing
+components, initialization failure, propagation for library imports,
+interrupts, unchanged normal import order, HTTP error and denial semantics,
+loopback binding, and sensitivity of the revised architecture policy. The
+current shared-stop policy is also checked in the core suite; its repeat
+here ensures the existing CI workflow exercises that policy. These checks
+are part of CI. No hardware diagnosis or demonstration mode is introduced.
+
+Two original test IDs have explicit successors:
+- `test_optional_imports_isolated` becomes
+  `test_feature_imports_guarded_before_launcher` (guarded failure and inert
+  recovery, not proof of per-feature runtime isolation).
+- `test_no_shared_stop_in_other_handlers` becomes
+  `test_shared_stop_confined_to_serialized_transitions` (explicit exclusive
+  activity policy, with read-only views outside the stop and lock paths).
+  A synthetic unauthorized caller is a negative control.
+
+The comparison tool reports these migrations separately as `superseded`, not
+as fixed original assertions. The previous revision retains the exact original
+suite and baseline. The original suite was also re-executed against this
+change for comparison; its zero-shared-stop heuristic still fails by design.
+See REVIEW.md for the evidence and release gaps.
