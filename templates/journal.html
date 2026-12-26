@@ -1,28 +1,32 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fennec — Journal</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { width:480px; height:320px; overflow:hidden; position:relative;
+  html,body { width:100%; height:100%; overflow:hidden; position:relative;
     font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
     background:radial-gradient(130% 130% at 50% 0%, #1b2330 0%, #0d1117 60%);
     color:#e6edf3; display:flex; flex-direction:column; }
-  .top { height:46px; flex:0 0 auto; display:flex; align-items:center; gap:10px;
-    padding:0 14px; border-bottom:1px solid #21262d; }
-  .top a.back { color:#8b949e; font-size:20px; text-decoration:none; }
+  .top { min-height:52px; flex:0 0 auto; display:flex; align-items:center; gap:8px;
+    padding:4px 8px; border-bottom:1px solid #21262d; }
+  .top a.back { color:#b3bdc8; font-size:24px; text-decoration:none; min-width:44px; min-height:44px;
+    display:inline-flex; align-items:center; justify-content:center; border-radius:8px; }
+  a:focus-visible, button:focus-visible { outline:2px solid #01f994; outline-offset:2px; }
   .top .ttl { font-size:16px; font-weight:700; }
   .top .sp { flex:1; }
-  .top .clear { background:none; border:1px solid #30363d; color:#8b949e;
-    border-radius:16px; padding:5px 12px; font-size:11px; }
+  .top .clear { background:none; border:1px solid #30363d; color:#b3bdc8;
+    border-radius:12px; padding:8px 12px; font-size:12px; min-height:44px; min-width:60px; }
+  .top .clear:disabled { opacity:.5; }
   .top .clear:active { background:#21262d; }
-  .top .filter { background:none; border:1px solid #30363d; color:#8b949e;
-    border-radius:16px; padding:5px 12px; font-size:11px; }
+  .top .filter { background:none; border:1px solid #30363d; color:#b3bdc8;
+    border-radius:12px; padding:8px 12px; font-size:12px; min-height:44px; min-width:60px; }
   .top .filter.active { border-color:#f0a35a; color:#f0a35a; }
   .list.filtered .row:not(.warn):not(.error) { display:none; }
-  .list { flex:1 1 auto; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .list { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .journal-notice { flex:0 0 auto; padding:8px 12px; color:#f0c478; font-size:12px; background:#241a00; }
   .list::-webkit-scrollbar { width:0; }
   .row { padding:9px 14px; border-bottom:1px solid #161b22; border-left:3px solid #30363d; }
   .row .head { display:flex; align-items:center; gap:6px; }
@@ -41,12 +45,14 @@
 </head>
 <body>
   <div class="top">
-    <a class="back" href="/">&lsaquo;</a>
+    <a class="back" href="/" aria-label="Back to home">&lsaquo;</a>
     <span class="ttl">Journal</span>
     <span class="sp"></span>
-    {% if rows %}<button class="filter" id="filterBtn" onclick="toggleFilter()">Alerts</button>
-    <button class="clear" onclick="clearLog()">Clear</button>{% endif %}
+    {% if rows %}<button class="filter" id="filterBtn" type="button" aria-pressed="false" onclick="toggleFilter()">Alerts</button>
+    <button class="clear" id="clearBtn" type="button" onclick="clearLog()">Clear</button>{% endif %}
   </div>
+
+  <div class="journal-notice" id="journalNotice" role="status" hidden></div>
 
   {% if rows %}
   <div class="list">
@@ -67,8 +73,27 @@
   {% endif %}
 
 <script>
-  function clearLog() {
-    fetch('/journal/clear', { method: 'POST' }).then(function () { location.reload(); });
+  async function clearLog() {
+    var btn = document.getElementById('clearBtn');
+    if (!btn || btn.disabled || !window.confirm('Clear all journal entries?')) return;
+    var notice = document.getElementById('journalNotice');
+    btn.disabled = true;
+    notice.hidden = true;
+    var controller = new AbortController();
+    var timer = setTimeout(function(){controller.abort();},10000);
+    var confirmed = false;
+    try {
+      var response = await fetch('/journal/clear', {method:'POST', signal:controller.signal, redirect:'error'});
+      if (!response.ok || (await response.json()).ok !== true || controller.signal.aborted) throw new Error('Unconfirmed');
+      confirmed = true;
+      location.reload();
+    } catch (error) {
+      notice.textContent = 'Clear request not confirmed. Refresh to check the journal.';
+      notice.hidden = false;
+    } finally {
+      clearTimeout(timer);
+      if (!confirmed) btn.disabled = false;
+    }
   }
   function toggleFilter() {
     var list = document.querySelector('.list');
@@ -76,6 +101,7 @@
     if (!list) return;
     var on = list.classList.toggle('filtered');
     btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed',String(on));
   }
 </script>
 </body>

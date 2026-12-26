@@ -53,3 +53,9 @@ The test extracts only the generic stop guard and uses dummy service names and m
     FENNEC_ROOT=. python3 -B qa/pi5/test_activity_safety.py
 
 The tests use only synthetic unit states, dummy systemd command results, in-memory reservations and isolated request hooks. They cover every ordered pair of the six locally observed application owners, missing evidence, the unverified remote owner, and access to a passive view while a local activity is busy. No real service or remote activity is launched, stopped or queried. This test is also part of CI.
+
+## Scoutchi and central Journal display regressions (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/scoutchi_display.py
+
+Use the same Chromium and Jinja interpreter options as the recovery display tests. The 19 browser checks use offline fixtures and mocked fetch responses exclusively. They cover unconfirmed, malformed, failed and late status responses, focus and disabled control behavior, state captions, reduced motion and responsive touch targets, plus the Journal's alert filter and confirmed, canceled, failed and duplicate clear requests. The clear request never deletes any real entries. No live activity is started or stopped. The new tests do not require hardware and do not exercise capture logic, operational engines, or data exchange. No diagnostic hardware feature or demonstration mode is included.

@@ -90,3 +90,35 @@ The local query treats unavailable or malformed status as unknown. It never cont
 | Exclusive activity admission, mock-only checks | 23/23 |
 
 All 99 earlier passing checks still pass. The original two source findings are retained for comparison. The requirement for zero shared stop calls is incompatible with the clarified exclusivity rule and is not treated as an acceptance criterion; the optional-import finding remains open. The new tests cover conflict and unknown outcomes for every ordered pair of the six local owners (30 each), the remote refusal, read-only status parsing, serialization, uncertain starts, and the isolated Echo-view exception with Scoutchi busy. Physical tests of the new safety guard are still required.
+
+## Scoutchi and existing central Journal display follow-up
+
+Scope is limited to two HTML templates and offline regression fixtures. The existing operational services, endpoints, selection and exclusivity logic, and application dependencies were not modified. The eight Scoutchi display findings are addressed as follows.
+
+| Finding | Change |
+|---|---|
+| Stale active display after loss of status | Initial and unavailable states are explicitly unconfirmed; obsolete labels and counts are withdrawn. |
+| HTTP error bodies accepted as status | Require a successful HTTP response and a valid state shape. |
+| Overlapping and late replies | Allow one pending read, impose a six-second deadline, and ignore responses from expired requests. |
+| Disabled link remained keyboard-accessible | Remove the navigation target and keyboard focus when status does not permit the control. |
+| Undersized back control | At least 44 CSS pixels in both dimensions, with a visible keyboard focus indication. |
+| Undersized main control | At least 44 CSS pixels high, with a visible focus indication. |
+| Fixed 480 × 320 content area | Responsive scrollable layout tested at 480 × 320, 640 × 480 and 1280 × 720. |
+| Rotating unverified operational captions | Display only neutral captions supported by the last confirmed activity state. Keep the existing mascot sprites and respect reduced-motion preferences. |
+
+The owner identified the existing Power → Logs → Journal view as the future central location for hardware diagnostics. The current follow-up preserves its location, filter, records and data source. It improves touch targets, accessible filter state, and the clear-request confirmation and failure feedback. Reload occurs only after the existing endpoint reports success; the UI cannot independently verify persistence or deletion. Hardware diagnosis and demonstration mode are explicitly deferred. No new event producer or collection path was introduced.
+
+All browser requests in the 19 new checks are mocked. Two selected new assertions also fail against the previous snapshot, confirming that they detect the old fixed-width Scoutchi layout and the missing accessible Journal filter state. The original source-architecture assertions remain unchanged. The local browser tests are not part of the existing GitHub CI pipeline; its existing compilation, smoke and guard tests remain configured independently. No claim is made of live hardware, process-level isolation, resource usage, or full device operation.
+
+| Local regression evidence | Pass / total |
+|---|---:|
+| Original core suite | 34/36 |
+| Original display suite | 36/36 |
+| Earlier recovery suites | 22/22 |
+| Shared stop guard | 7/7 |
+| Exclusive activity admission | 23/23 |
+| New Scoutchi display checks | 11/11 |
+| New central Journal checks | 8/8 |
+| Total | 141/143 |
+
+Every previously passing assertion remains passing. The two unchanged source findings are the historical shared-stop heuristic (superseded by the clarified exclusivity rule) and the open mandatory-local-import finding. The two are retained visibly rather than hidden by changing the test count. Latest physical Pi 5 validation is pending.

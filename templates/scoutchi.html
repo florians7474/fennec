@@ -2,40 +2,48 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scoutchi</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
-    .topbar { flex:0 0 auto; display:flex; align-items:center; gap:9px; padding:8px 12px;
+    .topbar { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:4px 8px;
               background:#161b22; border-bottom:1px solid #30363d; }
-    .back { color:#e6edf3; text-decoration:none; font-size:22px; line-height:1; padding:0 4px; }
+    .back { color:#e6edf3; text-decoration:none; font-size:22px; line-height:1;
+            display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; border-radius:8px; }
+    a:focus-visible { outline:2px solid #01f994; outline-offset:2px; }
     .tete { height:24px; width:auto; filter:brightness(0) invert(1); }
     .title { font-size:15px; font-weight:600; flex:1; }
     .pill { font-size:11px; font-weight:500; border-radius:20px; padding:3px 10px; }
     .pill.on { background:#7BD88F; color:#13261a; }
-    .pill.idle { background:#21262d; color:#8b949e; }
+    .pill.idle { background:#21262d; color:#b3bdc8; }
+    .pill.unknown { background:#2b2110; color:#f0c478; }
 
-    .barbody { flex:1 1 auto; overflow-y:auto; padding:8px 12px 12px; }
+    .barbody { flex:1 1 auto; min-height:0; width:100%; max-width:960px; align-self:center;
+               overflow-y:auto; overflow-x:hidden; padding:8px 12px 12px; overscroll-behavior:contain; }
 
     .controls { display:flex; gap:8px; align-items:center; }
     .controls .lead { font-size:12px; color:#8b949e; flex:1; }
     .startbtn { border:0.5px solid #2b6d3f; background:#13261a; color:#7bd88f; border-radius:8px;
                 padding:8px 18px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit;
-                text-decoration:none; }
+                text-decoration:none; display:inline-flex; align-items:center; justify-content:center;
+                min-width:88px; min-height:44px; flex:0 0 auto; }
     .startbtn.stop { border-color:#7a1f1f; background:#2a1414; color:#f0999b; }
-    .startbtn.off { opacity:.4; pointer-events:none; }
+    .startbtn.off { color:#8b949e; border-color:#30363d; background:#161b22; cursor:default; }
 
     .scoutchiband { display:flex; align-items:center; gap:10px; background:#11161d;
                  border:1px solid #23272f; border-radius:8px; padding:6px 10px; margin-top:8px; }
-    .scoutchiband img { height:46px; width:auto; image-rendering:pixelated; animation:bob 2.4s ease-in-out infinite; filter:brightness(0) invert(1); }
+    .scoutchiband img { height:46px; width:auto; image-rendering:pixelated; filter:brightness(0) invert(1); }
+    .scoutchiband.confirmed-active img { animation:bob 2.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { .scoutchiband.confirmed-active img { animation:none; } }
     @keyframes bob { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-2px)} }
     .scoutchiband .sbtext { flex:1; min-width:0; }
-    .sstatus { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#7bd88f; }
+    .sstatus { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#b3bdc8; }
+    .confirmed-active .sstatus { color:#7bd88f; }
     .ssub { font-size:10px; color:#8b949e; margin-top:1px; }
     .deauth { flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; font-size:11px;
               color:#e3b341; background:#241a00; border:0.5px solid #5a4a10; border-radius:999px;
@@ -47,13 +55,13 @@
     .chip.on { background:#11261a; border:0.5px solid #2b6d3f; color:#bfe9c9; }
     .chip.on .d { width:6px; height:6px; border-radius:50%; background:#2ea043; }
     .chip.add { border:1px dashed #3a4150; color:#8b949e; }
-    .adapthint { font-size:10px; color:#6e7681; margin-top:6px; display:none; }
+    .adapthint { font-size:10px; color:#aab2bd; margin-top:6px; display:none; }
 
     .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px; }
-    .card { background:#161b22; border-radius:8px; padding:6px 10px; }
+    .card { background:#161b22; border-radius:8px; padding:6px 10px; min-width:0; }
     .card .n { font-size:10px; color:#8b949e; } .card .v { font-size:19px; font-weight:600; }
 
-    .section-label { font-size:11px; color:#6e757e; margin:12px 2px 5px; display:flex; justify-content:space-between; }
+    .section-label { font-size:11px; color:#aab2bd; margin:12px 2px 5px; display:flex; justify-content:space-between; }
     .cap { display:flex; align-items:center; gap:8px; background:#161b22;
            border-radius:8px; padding:6px 10px; margin-bottom:6px; }
     .cap .nm { font-size:12px; display:flex; align-items:center; gap:7px; min-width:0; flex:1; }
@@ -68,22 +76,22 @@
 </head>
 <body>
   <div class="topbar">
-    <a class="back" href="/">&larr;</a>
+    <a class="back" href="/" aria-label="Back to home">&larr;</a>
     <img class="tete" src="/static/scoutchi.png" alt="">
     <div class="title">Scoutchi</div>
-    <span class="pill idle" id="status">Idle</span>
+    <span class="pill unknown" id="status" role="status">Checking…</span>
   </div>
 
   <div class="barbody">
     <div class="controls">
-      <div class="lead" id="lead">Start the sweep to harvest handshakes and PMKIDs.</div>
-      <a class="startbtn" id="startbtn" href="/scoutchi/toggle">Start</a>
+      <div class="lead" id="lead">Waiting for a confirmed status.</div>
+      <a class="startbtn off" id="startbtn" role="link" aria-disabled="true" tabindex="-1">Unavailable</a>
     </div>
 
     <div class="scoutchiband">
       <img id="scoutchiface" src="/static/scoutchi6.png" alt="">
       <div class="sbtext">
-        <div class="sstatus" id="sstatus">Idle — press Start to hunt.</div>
+        <div class="sstatus" id="sstatus">Waiting for status.</div>
         <div class="ssub" id="ssub"></div>
       </div>
       <span class="deauth" id="deauthpill" style="display:none">⚡ <b id="deauthn">0</b> deauth
@@ -93,13 +101,13 @@
     <div class="adapthint" id="adapthint">A 2nd adapter needs a powered USB hub — the Pi can't power two at once.</div>
 
     <div class="cards">
-      <div class="card"><div class="n">Handshakes</div><div class="v" id="c-hs">0</div></div>
-      <div class="card"><div class="n">PMKID</div><div class="v" id="c-pm">0</div></div>
-      <div class="card"><div class="n">APs seen</div><div class="v" id="c-ap">0</div></div>
+      <div class="card"><div class="n">Handshakes</div><div class="v" id="c-hs">—</div></div>
+      <div class="card"><div class="n">PMKID</div><div class="v" id="c-pm">—</div></div>
+      <div class="card"><div class="n">APs seen</div><div class="v" id="c-ap">—</div></div>
     </div>
 
     <div class="section-label"><span>Live captures</span><span>feeds Sly &rarr;</span></div>
-    <div id="list"></div>
+    <div id="list"><div class="empty">Waiting for status.</div></div>
   </div>
 
   <script>
@@ -109,28 +117,53 @@
       idle: ["/static/scoutchi6.png"],
       wide: ["/static/scoutchi1.png", "/static/scoutchi3.png", "/static/scoutchi5.png", "/static/scoutchi2.png", "/static/scoutchi4.png"]
     };
-    var faceSet = FACES.idle, faceI = 0, happyUntil = 0, lastCount = 0;
+    var faceSet = FACES.idle, faceI = 0, confirmedActive = false;
+    var band = document.querySelector('.scoutchiband');
+    var control = document.getElementById('startbtn');
+    // Preserve the existing navigation only while a valid state permits it.
+    function controlState(enabled, active){
+      control.textContent = enabled ? (active ? 'Stop' : 'Start') : 'Unavailable';
+      control.className = 'startbtn' + (enabled && active ? ' stop' : '') + (enabled ? '' : ' off');
+      control.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+      if(enabled){
+        control.setAttribute('href','/scoutchi/toggle');
+        control.removeAttribute('tabindex');
+      } else {
+        control.removeAttribute('href');
+        control.setAttribute('tabindex','-1');
+        if(document.activeElement === control) control.blur();
+      }
+    }
+    control.addEventListener('click',function(e){
+      if(control.getAttribute('aria-disabled') === 'true') e.preventDefault();
+    });
     function faceTick(){
-      var img = document.getElementById('scoutchiface'); if (!img) return;
-      if (Date.now() < happyUntil){ img.src = "/static/scoutchi4.png"; return; }
-      img.src = faceSet[faceI % faceSet.length]; faceI++;
+      if(!confirmedActive || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      document.getElementById('scoutchiface').src = faceSet[faceI % faceSet.length]; faceI++;
     }
     setInterval(faceTick, 3200);
 
-    var quips = [["sniffing the air…","PMKID sweep"],["hunting on 5GHz…","hopping channels"],["flushing clients out…","deauth + capture"],["nose to the ground","forcing handshakes"]];
-    var qi = 0;
-    function rollQuip(s){
-      if(!s.active){ document.getElementById('sstatus').textContent='Idle — press Start to hunt.';
-                     document.getElementById('ssub').textContent=''; return; }
-      var q = quips[qi % quips.length]; qi++;
-      document.getElementById('sstatus').textContent = q[0];
-      document.getElementById('ssub').textContent = q[1];
+    function updateFace(active){
+      if(confirmedActive !== active){
+        faceI=0; faceSet=active?FACES.wide:FACES.idle;
+        document.getElementById('scoutchiface').src=faceSet[0];
+      }
+      confirmedActive=active;
+      band.classList.toggle('confirmed-active',active && !document.hidden);
     }
-    function updateFace(s){
-      faceSet = s.active ? FACES.wide : FACES.idle;
-      var count = (s.handshakes||0) + (s.pmkid||0);
-      if (count > lastCount) happyUntil = Date.now() + 1200;
-      lastCount = count;
+    function showUnavailable(message){
+      var st=document.getElementById('status');
+      st.className='pill unknown'; st.textContent='Unknown';
+      controlState(false,false);
+      document.getElementById('lead').textContent=message;
+      document.getElementById('sstatus').textContent='Status unavailable.';
+      document.getElementById('ssub').textContent='Controls disabled until status is confirmed.';
+      updateFace(false);
+      document.getElementById('slots').textContent='';
+      document.getElementById('adapthint').style.display='none';
+      ['c-hs','c-pm','c-ap'].forEach(function(id){document.getElementById(id).textContent='—';});
+      document.getElementById('deauthpill').style.display='none';
+      document.getElementById('list').innerHTML='<div class="empty">Status unavailable.</div>';
     }
 
     function chip(a, idx){
@@ -141,18 +174,17 @@
     function render(s){
       var st = document.getElementById('status');
       st.className = 'pill ' + (s.active?'on':'idle');
-      st.textContent = s.active ? 'Sweeping' : 'Idle';
+      st.textContent = s.active ? 'Active' : 'Idle';
+      document.getElementById('sstatus').textContent=s.active?'Activity confirmed.':'Idle.';
+      document.getElementById('ssub').textContent='Last confirmed status.';
+      updateFace(s.active);
 
       var ads = s.adapters || [];
       var noAdapter = !s.active && ads.length === 0;
 
-      var btn = document.getElementById('startbtn');
-      btn.textContent = s.active ? 'Stop' : 'Start';
-      // No monitor adapter -> nothing to sweep with, so disable Start and say why
-      // (the Pi's built-in chip can't do monitor mode; a USB adapter is required).
-      btn.className = 'startbtn' + (s.active?' stop':'') + (noAdapter?' off':'');
+      controlState(!noAdapter,s.active);
       document.getElementById('lead').textContent = s.active
-        ? 'Harvesting — captures drop into Sly automatically.'
+        ? 'Activity is reported running.'
         : (noAdapter
             ? 'Plug a monitor-mode Wi-Fi adapter to start — none detected.'
             : 'Start the sweep to harvest handshakes and PMKIDs.');
@@ -181,8 +213,44 @@
       document.getElementById('list').innerHTML = html;
     }
 
-    function poll(){ fetch('/scoutchi/state',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){ render(s); rollQuip(s); updateFace(s); }).catch(function(){}); }
-    poll(); setInterval(poll, 3000);
+    var pending = null;
+    function validState(s){
+      return s && typeof s.active === 'boolean' && Array.isArray(s.adapters) && Array.isArray(s.recent)
+        && ['handshakes','pmkid','aps','deauth'].every(function(key){
+          return Number.isFinite(s[key]) && s[key] >= 0;
+        });
+    }
+    function expire(req,message){
+      if(pending!==req) return;
+      pending=null;
+      clearTimeout(req.timer); req.controller.abort();
+      showUnavailable(message);
+    }
+    async function poll(){
+      if(document.hidden || pending) return;
+      var req={controller:new AbortController()}; pending=req;
+      req.timer=setTimeout(function(){expire(req,'Status request timed out.');},6000);
+      try {
+        var response=await fetch('/scoutchi/state',{cache:'no-store',signal:req.controller.signal,redirect:'error'});
+        if(!response.ok) throw new Error('Status unavailable');
+        var state=await response.json();
+        if(pending!==req) return;
+        if(!validState(state)) throw new Error('Invalid status');
+        render(state);
+      } catch(e) {
+        if(pending===req) showUnavailable('Status request failed.');
+      } finally {
+        clearTimeout(req.timer);
+        if(pending===req) pending=null;
+      }
+    }
+    document.addEventListener('visibilitychange',function(){
+      if(document.hidden){
+        if(pending) expire(pending,'Status paused.');
+        else showUnavailable('Status paused.');
+      } else poll();
+    });
+    poll(); setInterval(poll,3000);
   </script>
 </body>
 </html>
