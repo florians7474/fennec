@@ -17,7 +17,15 @@
     }
     .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1; padding:2px 8px; }
     .title { font-size:16px; font-weight:600; flex:1; }
-    .body { flex:1 1 auto; display:flex; flex-direction:column; padding:14px 18px; overflow-y:auto; }
+    .body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column;
+            padding:14px 18px; overflow-y:scroll; overflow-x:hidden; scrollbar-gutter:stable;
+            overflow-anchor:none; }
+    .body > :not(.final) { flex-shrink:0; }
+    .body::-webkit-scrollbar { width:10px; }
+    .body::-webkit-scrollbar-track { background:#21262d; border-left:1px solid #30363d; }
+    .body::-webkit-scrollbar-thumb { background:#727e8b; border:2px solid #21262d; border-radius:8px; }
+    .body::-webkit-scrollbar-thumb:hover { background:#a1aab5; }
+    #status-age { color:#8b949e; font-size:11px; margin-bottom:6px; }
     .target { font-size:13px; color:#8b949e; margin-bottom:12px; }
     .target b { color:#e6edf3; }
 
@@ -75,6 +83,7 @@
     <div class="target">Network tested: <b>{{ c.name }}</b> &middot; {{ c.bssid }}</div>
 
     <div id="status" class="notice" role="status">Waiting for status…</div>
+    <div id="status-age">No current status received.</div>
     <div id="stopnotice" class="notice" role="alert"></div>
     <div id="live">
       <div class="log" id="log"></div>
@@ -114,6 +123,7 @@
     }
     function unknown(){
       el('status').textContent='Status unknown — last reading is not current.';
+      el('status-age').textContent='No current status received.';
       el('snum').textContent='—'; el('stot').textContent='—';
       el('sname').textContent='Unknown'; el('tested').textContent='—'; el('speed').textContent='—';
       el('bar').style.width='0%'; document.querySelector('.bar').classList.remove('streaming');
@@ -140,6 +150,7 @@
         if(current!==epoch)return;
         if(!e || typeof e.active!=='boolean' || typeof e.finished!=='boolean' ||
            (e.active && e.finished) || !Array.isArray(e.log)){unknown();return;}
+        el('status-age').textContent='Last status received: '+new Date().toLocaleTimeString();
         el('status').textContent=e.stop_pending?'Stop unconfirmed — activity still observed.':
           e.active?'Activity observed':e.finished?'Activity ended':'Inactive — result unconfirmed';
         if(e.active || !e.finished){
@@ -170,6 +181,8 @@
 
 
         }
+        const scrollArea=document.querySelector('.body');
+        const scrollPosition=scrollArea.scrollTop;
         const log=el('log');log.replaceChildren();
         for(const row of e.log){
           if(!row || typeof row!=='object')continue;
@@ -180,6 +193,9 @@
           txt.className='txt';txt.textContent='Stage '+String(row.num??'—')+': '+String(row.name??'—')+
             ' — '+(result==='cracked'?'cracked':result==='skipped'?'not applicable':'not found');
           line.append(icon,txt);log.append(line);
+        }
+        if(!(e.finished && e.active===false)){
+          scrollArea.scrollTop=scrollPosition;
         }
         if(e.finished && e.active===false){
           terminal=true;clearInterval(timer);hideSensitive();

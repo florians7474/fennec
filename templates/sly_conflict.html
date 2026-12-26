@@ -4,10 +4,14 @@
 <title>Sly — Activity unconfirmed</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:#0d1117;color:#e6edf3;font:14px system-ui,sans-serif}
-header{display:flex;align-items:center;gap:8px;padding:4px 12px;background:#161b22;border-bottom:1px solid #30363d}
+html,body{margin:0;height:100%;width:100%;overflow:hidden;background:#0d1117;color:#e6edf3;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:4px 12px;background:#161b22;border-bottom:1px solid #30363d}
 header a{width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:#e6edf3;font-size:22px}
-main{width:100%;max-width:480px;padding:14px 16px;margin:0 auto}
+main{flex:1;min-height:0;width:100%;max-width:480px;padding:14px 16px;margin:0 auto;overflow-y:scroll;overflow-x:hidden;scrollbar-gutter:stable}
+main::-webkit-scrollbar{width:10px}
+main::-webkit-scrollbar-track{background:#21262d;border-left:1px solid #30363d}
+main::-webkit-scrollbar-thumb{background:#727e8b;border:2px solid #21262d;border-radius:8px}
 h1{font-size:19px;color:#f0b768;margin:0 0 10px}
 p{line-height:1.45;margin:0 0 12px;color:#c9d1d9}
 nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}

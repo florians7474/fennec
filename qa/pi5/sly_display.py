@@ -27,6 +27,7 @@ MOCK = """(() => {
    if(mockMode==='terminal')data={active:false,finished:true,log:[]};
    if(mockMode==='invalid')data={finished:true,log:[]};
    if(mockMode==='stopped')data={active:false,finished:true,stopped:true,log:[]};
+   if(mockMode==='longlog')data={...data,stage_num:3,stage_total:3,stage:'Demo status',log:Array.from({length:24},(_,i)=>({num:i+1,name:'Synthetic status row',result:'skipped'}))};
    if(mockMode==='markup')data={...data,log:[{num:1,name:'<i>Demo label</i>',result:'skipped'}]};
    return new Response(JSON.stringify(data),{status:mockMode==='error'?503:200});
  };
@@ -59,6 +60,33 @@ class SlyDisplay(DisplayBase):
             for link in self.p.locator("nav a").all():
                 self.assertGreaterEqual(link.bounding_box()["height"],44)
             self.assertEqual(self.p.locator("form").count(),0)
+
+    def test_result_scrollbar_visible_and_stop_reachable(self):
+        for w,h in ((480,320),(320,480),(640,480)):
+            with self.subTest(w=w,h=h):
+                self.open(mode="longlog",w=w,h=h)
+                self.p.wait_for_function("document.querySelectorAll('#log .jline').length===24")
+                body=self.p.locator(".body")
+                self.assertEqual(body.evaluate("e=>getComputedStyle(e).overflowY"),"scroll")
+                self.assertEqual(body.evaluate("e=>getComputedStyle(e,'::-webkit-scrollbar').width"),"10px")
+                self.assertTrue(body.evaluate("e=>e.scrollHeight>e.clientHeight"))
+                body.evaluate("e=>e.scrollTop=e.scrollHeight")
+                self.assertGreater(body.evaluate("e=>e.scrollTop"),0)
+                stop=self.p.locator("#stopbtn")
+                self.assertTrue(stop.is_visible())
+                bounds=stop.bounding_box()
+                self.assertLessEqual(bounds["y"]+bounds["height"],h+1)
+                initial=body.evaluate("e=>e.scrollTop")
+                self.refresh("longlog")
+                self.p.wait_for_function("poll===null")
+                self.assertLessEqual(abs(body.evaluate("e=>e.scrollTop")-initial),1)
+    def test_response_freshness_does_not_infer_completion(self):
+        self.open(mode="longlog")
+        self.p.wait_for_function("document.querySelector('#status-age').textContent.startsWith('Last status received:')")
+        self.assertFalse(self.p.locator("#final").is_visible())
+        self.refresh("offline");self.unknown()
+        self.assertEqual(self.p.locator("#status-age").inner_text(),"No current status received.")
+        self.assertEqual(self.p.locator(".body").evaluate("e=>getComputedStyle(e).overflowY"),"scroll")
 
     def test_offline_clears_previous_status(self):
         self.open();self.refresh('offline');self.unknown()
