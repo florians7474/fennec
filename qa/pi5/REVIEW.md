@@ -258,3 +258,45 @@ The previous explicitly superseded zero-stop source heuristic remains part
 of the historical baseline, not the current policy. Device validation and
 full process independence remain unverified. No new version, branch, tag,
 or SD image is part of the change.
+
+## Sly defensive state, display and session-history follow-up
+
+Scope: existing Sly screens, read-only status observations, truthful
+stop acknowledgements, protective admission checks and fixed lifecycle
+journal markers. Existing engine processing, sensitive record persistence,
+export/download implementation, other applications and journal retention
+policy are not changed. The UI does not treat an interrupted, unavailable or
+incomplete test as proof of robustness. Stored legacy verdicts are not
+rewritten. The current candidate and WPS log/key are collapsed by default;
+existing non-display storage and access are not changed by this measure.
+The status responses prohibit caching. No new credential or diagnostic
+store is introduced.
+
+| Finding | Defensive correction |
+|---|---|
+| Premature stop success | Observe tracked worker/process; report unconfirmed otherwise. |
+| Stale state | Clear obsolete status and sensitive display on failed reads. |
+| HTTP errors | Reject non-success status before interpreting JSON. |
+| Overlapping and late requests | Single logical poll, deadlines, ignore expired response and pre-stop epoch. |
+| Stop UI stuck | Manual control is restored after a failed acknowledgement. |
+| False robust terminal / journal outcome | Interrupted and inconclusive results are neutral. |
+| WPS error treated as idle | Tri-state systemd observation and no inferred terminal result. |
+| Raw HTML insertion | Construct text nodes and fixed classes. |
+| Sensitive display | Collapsed data and no caching for status responses; no persistence policy change. |
+| Fixed screen dimensions | Responsive view with 44 px navigation/stop controls. |
+| Session records | Read-only summary from fixed neutral markers in the existing journal. |
+
+The admission guard refuses a new Sly activity until observed local activity
+is idle. The stop check covers the stored worker and process handles, not
+independent proof of all descendants' exit. WPS service state may remain
+unknown (e.g. failure to query systemd). No automatic retry or extra stop
+command was added. Session history is best-effort: a session may remain
+incomplete if its terminal state is never observed, the journal is cleared,
+or the application restarts. Recorded intervals are not measured uptime.
+No retention change is made; historical entries before this change cannot
+be reconstructed. There is no physical Raspberry Pi validation.
+
+Local regression evidence: 192/192 previously established checks plus
+17/17 new isolated defensive-state/history checks and 16/16 new offline
+browser checks (225/225). The UI fixtures cover 480x320, 640x480 and
+1280x720. No live engine or radio activity was exercised.

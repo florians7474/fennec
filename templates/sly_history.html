@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sly — History</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;width:100%;overflow:hidden;background:#0d1117;color:#e6edf3;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:8px;padding:4px 8px;background:#161b22;border-bottom:1px solid #30363d}
+header a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;color:#e6edf3;text-decoration:none;border-radius:8px;font-size:22px}
+header a:focus-visible{outline:2px solid #01f994}
+main{flex:1;min-height:0;overflow-y:auto;padding:8px 12px;max-width:960px;width:100%;align-self:center}
+.note{color:#b3bdc8;font-size:12px;line-height:1.4;margin-bottom:8px}
+.session{background:#161b22;border:1px solid #30363d;border-radius:8px;margin-bottom:8px;padding:8px 10px}
+.head{font-weight:600;color:#e6edf3;margin-bottom:6px}
+dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;font-size:12px}
+dt{color:#8b949e}dd{color:#e6edf3;overflow-wrap:anywhere}
+</style></head>
+<body><header><a href="/mode/cracking" aria-label="Back to Sly">&larr;</a><strong>Session history</strong></header>
+<main>
+<p class="note">Summary of existing journal records. Dates and durations are recorded events, not verified process uptime. No separate history is stored.</p>
+{% if not available %}<p role="status">Journal unavailable.</p>
+{% elif not sessions %}<p role="status">No matching session records in the journal.</p>
+{% else %}{% for s in sessions %}
+<article class="session"><div class="head">{{ s.state }}</div>
+<dl><dt>Recorded start</dt><dd>{{ s.start }}</dd>
+<dt>Recorded stop</dt><dd>{{ s.end }}</dd><dt>Recorded interval</dt><dd>{{ s.duration }}</dd></dl>
+</article>{% endfor %}{% endif %}
+</main></body></html>

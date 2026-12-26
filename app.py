@@ -26,7 +26,7 @@ except Exception:
     serve()
     raise SystemExit(1)
 from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session, g, has_request_context
-from activity_safety import TransitionLock, local_states, refusal, owner_for_unit
+from activity_safety import TransitionLock, local_states, refusal, owner_for_unit, read_unit_states
 from activity_history import summarize_sessions
 
 app = Flask(__name__)
@@ -475,7 +475,7 @@ def _release_activity_transition(error):
 def _activity_states():
     try:
         return local_states({
-            'cracking': raton_engine.crack_state.get('active'),
+            'cracking': raton_engine.activity_observation(),
             'vigie': vigie_monitor.monitor_state.get('active'),
             'mole': mole_engine.crack_state.get('running'),
         })
@@ -595,6 +595,42 @@ def refresh_crashed():
 
 # Deduplication state so polled routes log a change once, not on every poll.
 _sly_logged = {"bssid": None}
+_sly_history_lock = _threading.Lock()
+_sly_history_kind = None
+
+
+def sly_history_event(kind, event):
+    """Fixed, deduplicated journal markers; never include target or result data."""
+    global _sly_history_kind
+    with _sly_history_lock:
+        if event == "start":
+            message = "Sly session recorded"
+        elif event == "end" and _sly_history_kind == kind:
+            message = "Sly session ended"
+        elif event == "uncertain" and _sly_history_kind == kind:
+            message = "Sly stop unconfirmed"
+        else:
+            return
+        try:
+            log_event("cracking", "warn" if event == "uncertain" else "info", message)
+        except (OSError, ValueError, TypeError):
+            return
+        if event == "start":
+            _sly_history_kind = kind
+        elif event == "end":
+            _sly_history_kind = None
+
+
+def sly_private_response(payload):
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def wps_observation():
+    observed = read_unit_states(("fennec-wps.service",)).get("fennec-wps.service")
+    return True if observed == "busy" else False if observed == "idle" else None
+
 _echo_last = {"count": None, "nogps": None}
 
 def log_echo_health(count, nogps):
@@ -1024,7 +1060,7 @@ def home():
             return redirect(url_for("setup_wifi"))
         active_mode = app_state["active_mode"]
         # Sly runs in a thread, not a service: the dot follows the engine's real state.
-        if active_mode == "cracking" and not raton_engine.crack_state.get("active"):
+        if active_mode == "cracking" and raton_engine.activity_observation() is False:
             active_mode = None
         if active_mode == "vigie" and not vigie_monitor.monitor_state.get("active"):
             active_mode = None
@@ -1660,6 +1696,8 @@ def crack_test(bssid):
     capture = next((c for c in read_handshakes() if c["bssid"] == bssid), None)
     if not capture:
         return redirect(url_for("mode", name="cracking"))
+    if _activity_states().get("cracking") != "idle":
+        abort(409, description="Sly activity is not confirmed idle.")
     # Sly takes over: stop the running modes (Bjorn / Sentry)
     if is_active("bjorn"):
         stop("bjorn")
@@ -1670,6 +1708,8 @@ def crack_test(bssid):
     app_state["network"] = capture["name"]
     pcap = os.path.join(HANDSHAKES_DIR, capture["file"])
     raton_engine.launch(pcap, bssid, capture["name"])
+    _sly_logged["bssid"] = None
+    sly_history_event("local", "start")
     return render_template("crack_result.html", c=capture)
 
 @app.route("/cracking/export/<bssid>")
@@ -1757,19 +1797,27 @@ def crack_status():
                 break
         save_whitelist(networks)
         e["saved"] = True
-    # Journal: a run in progress re-arms the logger; the final verdict is logged once.
-    if e.get("active"):
-        _sly_logged["bssid"] = None
-    elif e.get("finished") and _sly_logged["bssid"] != e.get("bssid"):
+    observed = raton_engine.activity_observation()
+    snapshot = dict(e)
+    snapshot["active"] = observed
+    snapshot["finished"] = observed is False and bool(e.get("finished") or e.get("stopped"))
+    snapshot["stop_pending"] = bool(e.get("stopped") and observed is not False)
+    # A recorded stop or an incomplete result is never a robustness verdict.
+    if observed is False:
+        sly_history_event("local", "end")
+    if snapshot["finished"] and _sly_logged["bssid"] != e.get("bssid"):
         _sly_logged["bssid"] = e.get("bssid")
         net = e.get("network") or e.get("bssid") or "?"
-        if e.get("no_handshake"):
-            log_event("cracking", "warn", "Sly: no usable handshake (" + str(net) + ")")
-        elif e.get("found"):
-            log_event("cracking", "info", "Sly: key found (" + str(net) + ")")
+        suffix = " (" + str(net) + ")"
+        if e.get("stopped"):
+            log_event("cracking", "info", "Sly: test stopped" + suffix)
+        elif e.get("no_handshake"):
+            log_event("cracking", "warn", "Sly: no usable handshake" + suffix)
+        elif e.get("found") and e.get("key"):
+            log_event("cracking", "info", "Sly: key found" + suffix)
         else:
-            log_event("cracking", "info", "Sly: no weak key, likely robust (" + str(net) + ")")
-    return jsonify(e)
+            log_event("cracking", "info", "Sly: no conclusive result" + suffix)
+    return sly_private_response(snapshot)
 
 @app.route("/cracking/wps/<bssid>")
 def wps_start(bssid):
@@ -1779,6 +1827,8 @@ def wps_start(bssid):
     iface = detect_monitor_iface()
     if not net or not iface:
         return redirect(url_for("mode", name="cracking"))
+    if _activity_states().get("cracking") != "idle":
+        abort(409, description="Sly activity is not confirmed idle.")
     w = {k.upper(): v for k, v in load_wardrive().items()}.get(bssid.upper()) or {}
     chan = w.get("channel") or ""
     with open("/tmp/fennec-wps-target", "w", encoding="utf-8") as f:
@@ -1788,16 +1838,19 @@ def wps_start(bssid):
     except OSError:
         pass
     _systemctl("stop", "fennec-wps")
-    _systemctl("start", "fennec-wps")
+    if _systemctl("start", "fennec-wps"):
+        sly_history_event("wps", "start")
     return render_template("wps.html", bssid=bssid, name=net.get("name") or bssid)
 
 @app.route("/cracking/wps/state")
 def wps_state():
-    active = is_active("fennec-wps")
+    active = wps_observation()
     res = {}
     try:
         with open("/tmp/fennec-wps-result.json", encoding="utf-8") as f:
             res = json.load(f)
+            if not isinstance(res, dict):
+                res = {}
     except (OSError, ValueError):
         pass
     log = ""
@@ -1818,18 +1871,26 @@ def wps_state():
                 r["key"] = res["psk"]
                 save_whitelist(nets)
                 break
-    return jsonify(active=active, status=res.get("status"),
-                   psk=res.get("psk"), log=log)
+    if active is False:
+        sly_history_event("wps", "end")
+    return sly_private_response(dict(active=active, status=res.get("status"),
+                                     psk=res.get("psk"), log=log))
 
 @app.route("/cracking/wps/stop")
 def wps_stop():
-    _systemctl("stop", "fennec-wps")
-    return redirect(url_for("mode", name="cracking"))
+    if _systemctl("stop", "fennec-wps") and wps_observation() is False:
+        sly_history_event("wps", "end")
+        return redirect(url_for("mode", name="cracking"))
+    sly_history_event("wps", "uncertain")
+    return redirect(url_for("mode", name="cracking", err="wps_stop"))
 
 @app.route("/cracking/stop")
 def crack_stop():
-    raton_engine.stop()
-    return jsonify({"ok": True})
+    if raton_engine.stop() is True:
+        sly_history_event("local", "end")
+        return jsonify({"ok": True})
+    sly_history_event("local", "uncertain")
+    return jsonify({"ok": False}), 503
 
 WARDRIVE_FILE = "/etc/pwnagotchi/wardrive.json"
 
@@ -2457,16 +2518,25 @@ def scoutchi():
                            err=request.args.get("err"), recorded_start=recorded_start)
 
 
-def scoutchi_session_history():
+def scoutchi_session_history(module="scoutchi"):
     try:
-        return summarize_sessions(read_events()), True
+        return summarize_sessions(read_events(), module), True
     except (OSError, TypeError, ValueError, AttributeError):
         return [], False
 
 
 @app.route("/scoutchi/history")
 def scoutchi_history():
-    rows, available = scoutchi_session_history()
+    return render_session_history("scoutchi", "scoutchi_history.html")
+
+
+@app.route("/cracking/history")
+def sly_history():
+    return render_session_history("cracking", "sly_history.html")
+
+
+def render_session_history(module, template):
+    rows, available = scoutchi_session_history(module)
     def stamp(value):
         if value is None:
             return "—"
@@ -2483,7 +2553,7 @@ def scoutchi_history():
     sessions = [dict(start=stamp(row["start"]), end=stamp(row["end"]),
                      duration=duration(row["duration"]), state=row["state"])
                 for row in rows]
-    return render_template("scoutchi_history.html", sessions=sessions, available=available)
+    return render_template(template, sessions=sessions, available=available)
 
 
 @app.route("/scoutchi/state")

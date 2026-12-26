@@ -1,0 +1,116 @@
+"""Offline defensive display checks. All requests are synthetic, no device/API."""
+import subprocess
+import unittest
+from scoutchi_display import DisplayBase, ROOT, JINJA
+
+MOCK = """(() => {
+ window.mockMode='ok';window.mockRequests=[];window.mockPending=[];window.mockDeadlines=new Map();
+ window.mockState=()=>({active:true,finished:false,stage_num:1,stage_total:1,stage:'Demo status',tested:1,total:2,speed:0,candidate:'Private fixture',log:[]});
+ let next=100000;const realSet=setTimeout.bind(window),realClear=clearTimeout.bind(window);
+ window.setInterval=()=>0;
+ window.setTimeout=(fn,ms,...a)=>{if(![5000,8000,35000].includes(ms))return realSet(fn,ms,...a);const id=++next;mockDeadlines.set(id,fn);return id;};
+ window.clearTimeout=id=>{if(id>100000)mockDeadlines.delete(id);else realClear(id);};
+ window.expireMock=()=>{for(const fn of [...mockDeadlines.values()])fn();};
+ window.fetch=async (url,options={})=>{
+   mockRequests.push(String(url));
+   if(String(url)==='/cracking/stop')return new Response(JSON.stringify({ok:true}),{status:503});
+   if(mockMode==='waiting')return new Promise(resolve=>mockPending.push(resolve));
+   if(mockMode==='offline')throw Error('Synthetic unavailable');
+   if(String(url).startsWith('/cracking/export/'))return new Response(JSON.stringify({ok:true}),{status:503});
+   if(String(url)==='/cracking/wps/state'){
+     const d=mockMode==='unknown'?{active:null,status:'found',psk:'Private fixture',log:''}:
+       {active:false,status:null,psk:null,log:'Private fixture'};
+     return new Response(JSON.stringify(d),{status:mockMode==='error'?503:200});
+   }
+   if(String(url)!=='/cracking/state')throw Error('Unexpected mocked route');
+   let data=mockState();
+   if(mockMode==='terminal')data={active:false,finished:true,log:[]};
+   if(mockMode==='invalid')data={finished:true,log:[]};
+   if(mockMode==='stopped')data={active:false,finished:true,stopped:true,log:[]};
+   if(mockMode==='markup')data={...data,log:[{num:1,name:'<i>Demo label</i>',result:'skipped'}]};
+   return new Response(JSON.stringify(data),{status:mockMode==='error'?503:200});
+ };
+})();"""
+
+def render(name):
+    return subprocess.check_output([JINJA,'-B','-c','''
+from pathlib import Path
+from jinja2.sandbox import SandboxedEnvironment
+import sys
+ui=SandboxedEnvironment(autoescape=True).from_string((Path(sys.argv[1])/"templates"/sys.argv[2]).read_text())
+print(ui.render(captures=[],seen=[],wps_ok=False,c=dict(name='Demo',bssid='fixture'),name='Demo',bssid='fixture',available=True,sessions=[dict(start='2026-01-01',end='—',duration='—',state='Unconfirmed')]))
+''',str(ROOT),name],text=True)
+
+class SlyDisplay(DisplayBase):
+    def open(self,name='crack_result.html',mode='ok',w=480,h=320):
+        self.fixture(render(name),MOCK,w,h,"window.mockMode="+repr(mode)+";")
+        if name=='crack_result.html' and mode=='ok':
+            self.p.wait_for_function("document.getElementById('sname').textContent==='Demo status'")
+    def refresh(self,mode):
+        self.p.evaluate("mode=>{mockMode=mode;tick()}",mode)
+    def unknown(self):
+        self.p.wait_for_function("document.getElementById('status').textContent.startsWith('Status unknown')")
+        self.assertEqual(self.p.locator('#sname').inner_text(),'Unknown')
+    def test_offline_clears_previous_status(self):
+        self.open();self.refresh('offline');self.unknown()
+    def test_http_error_is_unknown(self):
+        self.open();self.refresh('error');self.unknown()
+    def test_invalid_terminal_is_unknown(self):
+        self.open();self.refresh('invalid');self.unknown()
+        self.assertFalse(self.p.locator('#final').is_visible())
+    def test_poll_overlap_and_late_reply(self):
+        self.open();self.refresh('waiting')
+        self.p.wait_for_function('mockPending.length===1')
+        self.p.evaluate('tick();tick();expireMock()');self.unknown()
+        self.assertEqual(self.p.evaluate('mockPending.length'),1)
+        self.p.evaluate("mockPending[0](new Response(JSON.stringify(mockState())))")
+        self.p.wait_for_timeout(80);self.unknown()
+    def test_stop_error_recovers_control(self):
+        self.open();self.p.locator('#stopbtn').click()
+        self.p.wait_for_function("document.getElementById('stopnotice').textContent.includes('Stop unconfirmed')")
+        self.assertTrue(self.p.locator('#stopbtn').is_enabled())
+        self.assertEqual(self.p.locator('#stopbtn').inner_text(),'Stop')
+    def test_incomplete_terminal_neutral(self):
+        self.open();self.refresh('terminal')
+        self.p.wait_for_function("document.getElementById('verdict').textContent==='Inconclusive'")
+        self.assertIn('neutral',self.p.locator('#verdict').get_attribute('class'))
+    def test_stopped_neutral(self):
+        self.open();self.refresh('stopped')
+        self.p.wait_for_function("document.getElementById('verdict').textContent==='Test stopped'")
+    def test_markup_not_interpreted(self):
+        self.open();self.refresh('markup')
+        self.p.wait_for_function("document.getElementById('log').textContent.includes('<i>Demo label</i>')")
+        self.assertEqual(self.p.locator('#log i').count(),0)
+    def test_candidate_hidden_until_explicit_reveal(self):
+        self.open();self.assertFalse(self.p.locator('#cand').is_visible())
+        self.p.locator('#candidate summary').click();self.assertTrue(self.p.locator('#cand').is_visible())
+    def test_wps_offline(self):
+        self.open('wps.html','offline')
+        self.p.wait_for_function("document.getElementById('sttxt').textContent.startsWith('Status unknown')")
+    def test_wps_http_error(self):
+        self.open('wps.html','error')
+        self.p.wait_for_function("document.getElementById('sttxt').textContent.startsWith('Status unknown')")
+    def test_wps_unknown_does_not_reveal_data(self):
+        self.open('wps.html','unknown')
+        self.p.wait_for_function("document.getElementById('sttxt').textContent.startsWith('Status unknown')")
+        self.assertFalse(self.p.locator('#secret').is_visible())
+    def test_wps_logs_collapsed(self):
+        self.open('wps.html')
+        self.p.wait_for_function("document.getElementById('sttxt').textContent.startsWith('Inactive')")
+        self.assertFalse(self.p.locator('#log').is_visible())
+    def test_export_http_error_does_not_show_success(self):
+        self.open('crack_gpu.html')
+        self.p.wait_for_function("document.getElementById('err').textContent==='Export failed'")
+        self.assertFalse(self.p.locator('#result').is_visible())
+    def test_history_is_available(self):
+        self.open('cracking.html')
+        self.assertEqual(self.p.locator('.history').get_attribute('href'),'/cracking/history')
+    def test_sizes(self):
+        for name,selectors in [('cracking.html',['.back','.history']),('crack_result.html',['.back']),('wps.html',['.back','.stop']),('crack_gpu.html',['.back']),('sly_history.html',['header a'])]:
+            for w,h in [(480,320),(640,480),(1280,720)]:
+                with self.subTest(page=name,w=w):
+                    self.open(name,w=w,h=h);self.touch_bounds(selectors,w,h)
+                    if name=='crack_result.html':
+                        self.assertGreaterEqual(self.p.locator('#stopbtn').bounding_box()['height'],44)
+
+if __name__=='__main__':unittest.main(verbosity=2)

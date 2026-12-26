@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Export for GPU</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -58,6 +58,17 @@
     .wait { font-size:13px; color:#8b949e; text-align:center; margin-top:40px; }
     .err { font-size:13px; color:#da3633; text-align:center; margin-top:40px; }
     .hide { display:none; }
+    .back, .stopbtn, .btn, .tester, .wps, .exporter, .history, button, summary {
+      min-height:44px; min-width:44px;
+    }
+    .back, .history, .btn, .tester, .wps, .exporter {
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .body, .list { min-height:0; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid #01f994; outline-offset:1px; }
+    summary { cursor:pointer; padding:10px 4px; }
+    .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
+    .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
 </head>
 <body>
@@ -92,9 +103,15 @@
   </div>
 
   <script>
-    fetch('/cracking/export/{{ bssid }}').then(function(r){return r.json();}).then(function(e){
+    const exportController=new AbortController();
+    let exportDeadline;
+    const exportRead=fetch('/cracking/export/{{ bssid }}',{cache:'no-store',signal:exportController.signal})
+      .then(function(r){if(!r.ok)throw Error('HTTP error');return r.json();});
+    const exportTimeout=new Promise((_,reject)=>{exportDeadline=setTimeout(()=>{exportController.abort();reject(Error('Timeout'));},35000);});
+    Promise.race([exportRead,exportTimeout]).then(function(e){
+      if(!e||typeof e.ok!=='boolean')throw Error('Invalid response');
       document.getElementById('wait').classList.add('hide');
-      if(e.ok){
+      if(e.ok===true && typeof e.download==='string' && typeof e.command==='string' && typeof e.hash==='string'){
         document.getElementById('result').classList.remove('hide');
         document.getElementById('dl').href = e.download;
         document.getElementById('cmd').value = e.command;
@@ -115,7 +132,7 @@
       var err = document.getElementById('err');
       err.classList.remove('hide');
       err.textContent = 'Export failed';
-    });
+    }).finally(()=>clearTimeout(exportDeadline));
 
     document.getElementById('copy').addEventListener('click', function(){
       var cmd = document.getElementById('cmd');

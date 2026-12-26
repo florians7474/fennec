@@ -46,6 +46,9 @@ jobs:
       - name: Verify Scoutchi status, stop acknowledgement and Echo read safety (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_scout_echo_safety.py
 
+      - name: Verify Sly defensive status and session history (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_sly_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

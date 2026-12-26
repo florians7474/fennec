@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WPS</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -37,6 +37,17 @@
     .log { font-family:ui-monospace,Consolas,monospace; font-size:10px; line-height:1.4;
            color:#8b949e; background:#0b0f14; border:1px solid #21262d; border-radius:8px;
            padding:8px; white-space:pre-wrap; word-break:break-all; max-height:150px; overflow-y:auto; }
+    .back, .stopbtn, .btn, .tester, .wps, .exporter, .history, button, summary {
+      min-height:44px; min-width:44px;
+    }
+    .back, .history, .btn, .tester, .wps, .exporter {
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .body, .list { min-height:0; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid #01f994; outline-offset:1px; }
+    summary { cursor:pointer; padding:10px 4px; }
+    .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
+    .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
 </head>
 <body>
@@ -48,48 +59,50 @@
 
   <div class="body">
     <div class="cible">Target: <b>{{ name }}</b> &middot; {{ bssid }}</div>
-    <div class="status run" id="status"><span class="spin"></span><span id="sttxt">Attack running…</span></div>
-    <div class="key" id="key" style="display:none"></div>
-    <pre class="log" id="log"></pre>
+    <div class="status" id="status" role="status"><span id="sttxt">Waiting for status…</span></div>
+    <details id="secret" hidden><summary>Show recorded key</summary><div class="key" id="key"></div></details>
+    <details id="logs"><summary>Show session log</summary><pre class="log" id="log"></pre></details>
   </div>
 
   <script>
-    (function () {
-      var st = document.getElementById('status');
-      var sttxt = document.getElementById('sttxt');
-      var keyBox = document.getElementById('key');
-      var log = document.getElementById('log');
-      var tick = 0;
-      function refresh() {
-        fetch('/cracking/wps/state', { cache: 'no-store' })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            if (d.log) { log.textContent = d.log; log.scrollTop = log.scrollHeight; }
-            if (d.status === 'found') {
-              sttxt.textContent = 'Key recovered — saved to your allowed networks';
-              st.className = 'status ok';
-              keyBox.textContent = d.psk || '';
-              keyBox.style.display = 'block';
-              return;
-            }
-            if (!d.active && d.status === 'failed') {
-              sttxt.textContent = 'No key — WPS locked or chip not vulnerable';
-              st.className = 'status ko';
-              return;
-            }
-            if (!d.active && !d.status) {
-              sttxt.textContent = 'Stopped';
-              st.className = 'status ko';
-              return;
-            }
-            tick = (tick + 1) % 4;
-            sttxt.textContent = 'Attack in progress' + Array(tick + 1).join('.');
-            st.className = 'status run';
-            setTimeout(refresh, 2000);
-          })
-          .catch(function () { setTimeout(refresh, 3000); });
+    (function(){
+      const el=id=>document.getElementById(id);
+      let pending=false,terminal=false;
+      function unknown(){
+        el('status').className='status';el('sttxt').textContent='Status unknown — last reading is not current.';
+        el('secret').hidden=true;el('secret').open=false;el('key').textContent='';
+        el('logs').open=false;el('log').textContent='';
       }
-      refresh();
+      async function refresh(){
+        if(pending||terminal||document.hidden)return;
+        pending=true;
+        const controller=new AbortController();let deadline;
+        try{
+          const request=fetch('/cracking/wps/state',{cache:'no-store',signal:controller.signal}).then(r=>{
+            if(!r.ok)throw Error('HTTP error');return r.json();
+          });
+          const timeout=new Promise((_,reject)=>{deadline=setTimeout(()=>{controller.abort();reject(Error('Timeout'));},5000);});
+          const d=await Promise.race([request,timeout]);
+          if(!d||typeof d.active!=='boolean'||typeof d.log!=='string'){unknown();return;}
+          el('log').textContent=d.log;el('log').scrollTop=el('log').scrollHeight;
+          el('secret').hidden=true;el('secret').open=false;el('key').textContent='';
+          if(d.active===true){
+            el('sttxt').textContent='Activity observed';el('status').className='status run';return;
+          }
+          el('status').className='status';
+          if(d.status==='found'&&typeof d.psk==='string'&&d.psk.length){
+            el('sttxt').textContent='Key recorded';el('secret').hidden=false;el('key').textContent=d.psk;
+            terminal=true;
+          }else if(d.status==='failed'){
+            el('sttxt').textContent='No confirmed result';terminal=true;
+          }else{
+            el('sttxt').textContent='Inactive — result unconfirmed';
+          }
+        }catch(_){unknown();}
+        finally{clearTimeout(deadline);pending=false;}
+      }
+      window.refreshWpsStatus=refresh;
+      setInterval(refresh,2000);refresh();
     })();
   </script>
 </body>

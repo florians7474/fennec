@@ -35,6 +35,7 @@ crack_state = {
 
 _lock = threading.Lock()
 _proc = None
+_worker = None
 
 RE_TESTES = re.compile(r"(\d+)/(\d+)\s+keys tested\s+\(([\d.]+)\s*k/s\)")
 RE_CANDIDAT = re.compile(r"Current passphrase:\s*(.*\S)")
@@ -57,8 +58,10 @@ def _reset(bssid, network):
 
 def launch(pcap, bssid, network="", wordlist=WORDLISTS["rockyou"]):
     """Start a crack job in the background. Returns immediately."""
+    global _worker
     _reset(bssid, network)
     t = threading.Thread(target=_run, args=(pcap, bssid, network, wordlist), daemon=True)
+    _worker = t
     t.start()
 
 def generate_keyboard(file):
@@ -525,14 +528,32 @@ def _parser(line):
             crack_state["found"] = True
             crack_state["key"] = m.group(1)
 
+def activity_observation():
+    """Observe tracked local activity, never infer idle from a failed read."""
+    try:
+        if _worker is not None and _worker.is_alive():
+            return True
+        if _proc is not None and _proc.poll() is None:
+            return True
+        flag = crack_state.get("active")
+        return flag if type(flag) is bool else None
+    except Exception:
+        return None
+
+
 def stop():
     global _proc
-    if _proc and _proc.poll() is None:
-        _proc.terminate()
+    try:
+        if _proc and _proc.poll() is None:
+            _proc.terminate()
+    except Exception:
+        return False
     crack_state["active"] = False
-    crack_state["finished"] = True
     crack_state["stopped"] = True
-    crack_state["message"] = "Stopped"
+    confirmed = activity_observation() is False
+    crack_state["finished"] = confirmed
+    crack_state["message"] = "Stopped" if confirmed else "Stop unconfirmed"
+    return confirmed
 
 
 if __name__ == "__main__":

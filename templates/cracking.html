@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sly</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -40,13 +40,26 @@
     .wps.off { background:#30363d; color:#6e7681; cursor:default; }
     .rbssid .nohs { color:#6e7681; }
     .rbssid .vcracked { color:#f85149; font-weight:600; }
-    .rbssid .vrobust { color:#3fb950; font-weight:600; }
+    .rbssid .vrobust { color:#8b949e; font-weight:600; }
     .exporter {
       border:1px solid #f0883e; border-radius:8px; background:none; color:#f0883e;
       text-decoration:none; font-size:13px; font-weight:600; padding:7px 12px; white-space:nowrap;
     }
     .cadenas { display:flex; align-items:center; gap:5px; font-size:11px; color:#8b949e; white-space:nowrap; }
     .cadenas svg { width:15px; height:15px; }
+    .back, .stopbtn, .btn, .tester, .wps, .exporter, .history, button, summary {
+      min-height:44px; min-width:44px;
+    }
+    .back, .history, .btn, .tester, .wps, .exporter {
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .body, .list { min-height:0; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid #01f994; outline-offset:1px; }
+    summary { cursor:pointer; padding:10px 4px; }
+    .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
+    .line { flex-wrap:wrap; }
+    .history { color:#e6edf3; text-decoration:none; padding:0 10px; font-size:13px; }
+    .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
 </head>
 <body>
@@ -54,6 +67,7 @@
     <a class="back" href="/">&larr;</a>
     <img class="tete" src="/static/raton.png" alt="">
     <div class="title">Sly</div>
+    <a class="history" href="/cracking/history">History</a>
   </div>
 
   <div class="aide">Captured handshakes. Only your allowed networks can be tested.</div>
@@ -61,12 +75,13 @@
   <div class="aide">Plug the Wi-Fi adapter to run WPS attacks.</div>
   {% endif %}
 
+  {% if request is defined and request.args.get("err") == "wps_stop" %}<div class="aide notice" role="alert">Stop unconfirmed. Check the activity state.</div>{% endif %}
   <div class="list">
     {% for r in captures %}
     <div class="line {{ '' if r.bssid in seen else 'verrou' }}">
       <div class="info">
         <div class="rnom">{{ r.name }}</div>
-        <div class="rbssid">{{ r.bssid }}{% if r.bssid in seen and not r.handshake %} <span class="nohs">· no handshake</span>{% endif %}{% if r.verdict == 'cracked' %} <span class="vcracked">· cracked</span>{% elif r.verdict == 'robust' %} <span class="vrobust">· robust</span>{% endif %}</div>
+        <div class="rbssid">{{ r.bssid }}{% if r.bssid in seen and not r.handshake %} <span class="nohs">· no handshake</span>{% endif %}{% if r.verdict == 'cracked' %} <span class="vcracked">· cracked</span>{% elif r.verdict == 'robust' %} <span class="vrobust">· no key found</span>{% endif %}</div>
       </div>
       {% if r.bssid in seen %}
         {% if r.wps %}

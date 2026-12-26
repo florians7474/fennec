@@ -118,3 +118,17 @@ archive or change to retention. Clearing the existing journal also removes
 its derived session summaries. The map snapshot notice does not imply
 per-record freshness. The offline map button is informational: existing
 cached tiles remain available, but public-provider area prefetch is refused.
+
+## Sly defensive state and central Journal history (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_sly_safety.py
+    FENNEC_ROOT=. python3 -B qa/pi5/sly_display.py
+
+The 17 mock-only core checks and 16 offline browser checks cover observed
+worker/process state, stop acknowledgement, unknown service state, neutral
+terminal labels, filtering of fixed journal markers, explicit display of
+sensitive values, HTTP errors, deadline/late responses and responsive controls.
+They never import the live application, interact with actual records, invoke
+service commands or exercise the operational engine or export workflow.
+The core tests are also wired into CI. Use the existing Chromium and Jinja
+options for the display tests.

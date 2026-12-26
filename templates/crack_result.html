@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cracking</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -52,6 +52,17 @@
                background:none; border-radius:8px; padding:9px 20px; font-size:13px;
                font-weight:600; cursor:pointer; }
     .hide { display:none; }
+    .back, .stopbtn, .btn, .tester, .wps, .exporter, .history, button, summary {
+      min-height:44px; min-width:44px;
+    }
+    .back, .history, .btn, .tester, .wps, .exporter {
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .body, .list { min-height:0; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid #01f994; outline-offset:1px; }
+    summary { cursor:pointer; padding:10px 4px; }
+    .rnom, .rbssid, .target, .cible, .detail { overflow-wrap:anywhere; }
+    .notice { color:#e3b341; font-size:12px; margin:4px 0 8px; }
   </style>
 </head>
 <body>
@@ -63,37 +74,80 @@
   <div class="body">
     <div class="target">Network tested: <b>{{ c.name }}</b> &middot; {{ c.bssid }}</div>
 
+    <div id="status" class="notice" role="status">Waiting for status…</div>
+    <div id="stopnotice" class="notice" role="alert"></div>
     <div id="live">
       <div class="log" id="log"></div>
       <div class="stage">Stage <span class="num"><b id="snum">1</b>/<b id="stot">1</b></span> — <span id="sname">starting…</span></div>
       <div class="bar"><i id="bar"></i></div>
       <div class="stats"><span id="tested">0 keys</span><span id="speed">0 k/s</span></div>
-      <div class="try">testing: <span id="cand">…</span></div>
+      <details class="try" id="candidate"><summary>Show current candidate</summary><span id="cand">…</span></details>
 <button class="stopbtn" id="stopbtn" onclick="stopIt()">Stop</button>
     </div>
 
     <div id="final" class="final hide">
       <div class="verdict" id="verdict"></div>
       <div class="detail" id="detail"></div>
+      <details id="secret" class="hide"><summary>Show recorded key</summary><div class="detail key" id="key"></div></details>
     </div>
   </div>
 
   <script>
-    function stopIt(){
-      document.getElementById('stopbtn').textContent = 'Stopping…';
-      fetch('/cracking/stop').catch(()=>{});
+    const el = id => document.getElementById(id);
+    let poll = null, epoch = 0, stopping = false, terminal = false;
+    function bounded(url, ms){
+      const controller = new AbortController();
+      let deadline;
+      const request = fetch(url,{cache:'no-store',signal:controller.signal}).then(response=>{
+        if(!response.ok) throw Error('HTTP error');
+        return response.json();
+      });
+      const timeout = new Promise((_,reject)=>{
+        deadline=setTimeout(()=>{controller.abort();reject(Error('Timeout'));},ms);
+      });
+      return {promise:Promise.race([request,timeout]).finally(()=>clearTimeout(deadline)),
+              cancel:()=>controller.abort()};
     }
-    function fmt(n){ return n.toLocaleString('en-US'); }
-    var timer = setInterval(tick, 1000);
-    tick();
-    function tick(){
-      fetch('/cracking/state').then(r=>r.json()).then(e=>{
-        document.getElementById('snum').textContent = e.stage_num || 1;
-        document.getElementById('stot').textContent = e.stage_total || 1;
-        document.getElementById('sname').textContent = e.stage || 'starting…';
-        document.getElementById('tested').textContent = fmt(e.tested||0) + ' keys';
-        document.getElementById('speed').textContent = (e.speed||0) + ' k/s';
-        document.getElementById('cand').textContent = e.candidate || '…';
+    function hideSensitive(){
+      el('candidate').open=false; el('cand').textContent='…';
+      el('secret').open=false; el('key').textContent='';
+    }
+    function unknown(){
+      el('status').textContent='Status unknown — last reading is not current.';
+      el('snum').textContent='—'; el('stot').textContent='—';
+      el('sname').textContent='Unknown'; el('tested').textContent='—'; el('speed').textContent='—';
+      el('bar').style.width='0%'; document.querySelector('.bar').classList.remove('streaming');
+      el('log').replaceChildren(); hideSensitive();
+    }
+    async function stopIt(){
+      if(stopping || terminal)return;
+      stopping=true; epoch++; if(poll)poll.cancel();
+      el('stopbtn').disabled=true; el('stopbtn').textContent='Stopping…';
+      el('stopnotice').textContent='';
+      try{
+        const data=await bounded('/cracking/stop',8000).promise;
+        if(!data || data.ok!==true)throw Error('Unconfirmed');
+        el('stopnotice').textContent='Stop acknowledged; verifying status.';
+      }catch(_){el('stopnotice').textContent='Stop unconfirmed. You can try Stop again.';}
+      finally{stopping=false;el('stopbtn').disabled=false;el('stopbtn').textContent='Stop';}
+    }
+    function fmt(n){ return Number.isFinite(n)?n.toLocaleString('en-US'):'—'; }
+    async function tick(){
+      if(poll || stopping || terminal || document.hidden)return;
+      const current=epoch; const req=bounded('/cracking/state',5000); poll=req;
+      try{
+        const e=await req.promise;
+        if(current!==epoch)return;
+        if(!e || typeof e.active!=='boolean' || typeof e.finished!=='boolean' ||
+           (e.active && e.finished) || !Array.isArray(e.log)){unknown();return;}
+        el('status').textContent=e.stop_pending?'Stop unconfirmed — activity still observed.':
+          e.active?'Activity observed':e.finished?'Activity ended':'Inactive — result unconfirmed';
+        if(e.active || !e.finished){
+          el('snum').textContent=e.stage_num||1; el('stot').textContent=e.stage_total||1;
+          el('sname').textContent=e.stage||'—';
+          el('tested').textContent=fmt(e.tested||0)+' keys';
+          el('speed').textContent=(e.speed||0)+' k/s';
+          el('cand').textContent=e.candidate||'…';
         var barEl = document.querySelector('.bar');
         if(e.time_gauge){
           var pt = e.time_total ? Math.min(100, (e.time_elapsed/e.time_total)*100) : 0;
@@ -114,54 +168,40 @@
           }
         }
 
-        var jl = e.log || [];
-        var jhtml = '';
-        jl.forEach(function(s){
-          var cls = s.result==='cracked' ? 'ok' : (s.result==='skipped' ? 'skip' : 'no');
-          var ico = s.result==='cracked' ? '✓' : (s.result==='skipped' ? '⊘' : '✗');
-          var lab = s.result==='cracked' ? 'cracked' : (s.result==='skipped' ? 'not applicable' : 'not found');
-          jhtml += '<div class="jline '+cls+'"><span class="ico">'+ico+'</span><span class="txt">Stage '+s.num+': '+s.name+' — '+lab+'</span></div>';
-        });
-        document.getElementById('log').innerHTML = jhtml;
 
-        if(e.finished){
-          clearInterval(timer);
-          document.getElementById('live').classList.add('hide');
-          var final = document.getElementById('final');
-          var v = document.getElementById('verdict');
-          var d = document.getElementById('detail');
-          final.classList.remove('hide');
-          var rob = e.robustness || {};
-          if(e.no_handshake){
-            v.textContent = 'No usable handshake';
-            v.className = 'verdict neutral';
-            d.innerHTML =
-              'This capture has no complete handshake, so there was nothing to test.' +
-              '<br><br>Let Scoutchi keep running to capture a full handshake for this network, then run the test again.';
-          } else if(e.found){
-            v.textContent = rob.label || 'Weak key';
-            v.className = 'verdict weak';
-            d.innerHTML =
-              (rob.detail || 'This key falls to a dictionary.') +
-              '<br><br>Key found:<br><span class="key">' + e.key + '</span>' +
-              '<br><br>Change it to something long and random.' +
-              '<br><br><span style="color:#2ea043;">&#10003; Key saved to Allowed networks.</span>';
-          } else if(e.stopped){
-            v.textContent = 'Test stopped';
-            v.className = 'verdict neutral';
-            d.innerHTML =
-              'You stopped the test before it finished, so the key was not fully evaluated.' +
-              '<br><br>Run it again to go through all the stages.';
-          } else {
-            v.textContent = rob.label || 'Robust';
-            v.className = 'verdict solid';
-            d.innerHTML =
-              (rob.detail || 'No key found after the local stages.') +
-              '<br>This router holds up well.';
+        }
+        const log=el('log');log.replaceChildren();
+        for(const row of e.log){
+          if(!row || typeof row!=='object')continue;
+          const line=document.createElement('div'),icon=document.createElement('span'),txt=document.createElement('span');
+          const result=row.result;
+          line.className='jline '+(result==='cracked'?'ok':result==='skipped'?'skip':'no');
+          icon.className='ico';icon.textContent=result==='cracked'?'✓':result==='skipped'?'⊘':'✗';
+          txt.className='txt';txt.textContent='Stage '+String(row.num??'—')+': '+String(row.name??'—')+
+            ' — '+(result==='cracked'?'cracked':result==='skipped'?'not applicable':'not found');
+          line.append(icon,txt);log.append(line);
+        }
+        if(e.finished && e.active===false){
+          terminal=true;clearInterval(timer);hideSensitive();
+          el('stopnotice').textContent='';el('live').classList.add('hide');el('final').classList.remove('hide');
+          const v=el('verdict'),d=el('detail');
+          v.className='verdict neutral';
+          if(e.stopped===true){
+            v.textContent='Test stopped';d.textContent='The assessment was interrupted.';
+          }else if(e.no_handshake===true){
+            v.textContent='No usable handshake';d.textContent='No assessment result is available.';
+          }else if(e.found===true && typeof e.key==='string' && e.key.length){
+            v.textContent='Weak key recorded';v.className='verdict weak';
+            d.textContent=e.saved===true?'Key saved to Allowed networks.':'Key persistence is not confirmed.';
+            el('secret').classList.remove('hide');el('key').textContent=e.key;
+          }else{
+            v.textContent='Inconclusive';d.textContent='No confirmed weakness in this result. This does not establish robustness.';
           }
         }
-      }).catch(()=>{});
+      }catch(_){if(current===epoch)unknown();}
+      finally{if(poll===req)poll=null;}
     }
-  </script>  
+    const timer=setInterval(tick,1000);tick();
+  </script>
 </body>
 </html>
