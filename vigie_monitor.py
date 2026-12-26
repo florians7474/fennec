@@ -215,8 +215,29 @@ def start(prefix=None):
     return activity_observation() is True
 
 
+def _stop_exit_observed(proc):
+    """Require exit of the tracked process, its session group and reader."""
+    try:
+        if proc.poll() is None or type(proc.pid) is not int or proc.pid <= 1:
+            return False
+        if _thread is not None and _thread.is_alive():
+            return False
+    except Exception:
+        return False
+    # start_new_session=True establishes the tracked group id as the PID.
+    # Signal zero only observes existence. Permission errors or a remaining
+    # descendant are not evidence of shutdown; never signal a new target here.
+    try:
+        os.killpg(proc.pid, 0)
+    except ProcessLookupError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 def stop():
-    """Keep the existing termination sequence; acknowledge only observed exit."""
+    """Keep the existing termination sequence; confirm only verified exit."""
     global _proc, _force_dns, _launch_failed
     p = _proc
     if p is None:
@@ -236,9 +257,7 @@ def stop():
             os.killpg(os.getpgid(p.pid), signal.SIGTERM)
             try:
                 p.wait(timeout=5)
-                # A normal or TERM exit is local evidence, not proof of every
-                # descendant or network cleanup. Forced/failed exits stay unknown.
-                confirmed = p.poll() in (0, -signal.SIGTERM, 128 + signal.SIGTERM)
+                # A return code alone is not evidence that the group is gone.
             except Exception:
                 os.killpg(os.getpgid(p.pid), signal.SIGKILL)
     except Exception:
@@ -246,6 +265,17 @@ def stop():
             p.terminate()
         except Exception:
             pass
+    # The leader may have exited before Stop or just after a termination
+    # request. Give the group/reader a bounded interval to settle, without
+    # retries of any termination signal. Absence of the local group does not
+    # assert rollback of unrelated network configuration.
+    deadline = time.monotonic() + 1.0
+    while True:
+        confirmed = _stop_exit_observed(p)
+        remaining = deadline - time.monotonic()
+        if confirmed or remaining <= 0:
+            break
+        time.sleep(min(0.05, remaining))
     with _lock:
         if confirmed:
             _proc = None

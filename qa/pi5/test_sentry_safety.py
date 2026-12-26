@@ -4,6 +4,8 @@ import json
 import os
 import re
 import sys
+import subprocess
+import signal
 import tempfile
 import threading
 import time
@@ -22,8 +24,11 @@ class WorkerState(unittest.TestCase):
     def env(self, proc=None, active=False):
         proc = proc or SimpleNamespace(poll=Mock(return_value=None), stdout=io.StringIO(""),
                                       pid=42, wait=Mock(), terminate=Mock())
+        now=[0.0]
+        clock=SimpleNamespace(time=time.time,monotonic=lambda:now[0],
+                              sleep=lambda duration:now.__setitem__(0,now[0]+duration))
         env = isolate("vigie_monitor.py", {"_read", "start", "stop", "activity_observation",
-                      "force_dns", "snapshot"}, dict(
+                      "_stop_exit_observed", "force_dns", "snapshot"}, dict(
             subprocess=SimpleNamespace(Popen=Mock(return_value=proc), PIPE=None, STDOUT=None,
                                        run=Mock(return_value=SimpleNamespace(returncode=1))),
             os=SimpleNamespace(getpgid=Mock(return_value=42), killpg=Mock()),
@@ -31,7 +36,7 @@ class WorkerState(unittest.TestCase):
             threading=SimpleNamespace(Thread=Mock(return_value=SimpleNamespace(start=Mock()))),
             _proc=proc if active else None,_thread=None,_launch_failed=False,_force_dns=False,_vpn={},
             monitor_state={"active":active,"depuis":None,"hosts":{},"raw":deque()},
-            _lock=threading.Lock(),time=time,_process=Mock()))
+            _lock=threading.Lock(),time=clock,_process=Mock()))
         return env, proc
 
     def test_immediate_exit_not_success(self):
@@ -79,12 +84,80 @@ class WorkerState(unittest.TestCase):
         self.assertFalse(e["stop"]())
         self.assertIsNone(e["activity_observation"]())
 
+    @staticmethod
+    def no_group(pid,sig):
+        if sig == 0:
+            raise ProcessLookupError
+
     def test_graceful_local_exit_confirms_only_local_stop(self):
         e,p=self.env(active=True)
         p.poll.side_effect=[None,0]
+        e['os'].killpg.side_effect=self.no_group
         self.assertTrue(e["stop"]())
         self.assertIsNone(e["_proc"])
         self.assertIs(e["activity_observation"](),False)
+
+    def test_already_exited_group_absent_confirms_explicit_stop(self):
+        e,p=self.env(active=True);p.poll.return_value=1
+        e['os'].killpg.side_effect=self.no_group
+        self.assertIsNone(e['activity_observation']())
+        self.assertTrue(e['stop']())
+        self.assertIs(e['activity_observation'](),False)
+        e['os'].killpg.assert_called_once_with(42,0)
+        p.terminate.assert_not_called()
+
+    def test_exited_leader_with_group_still_present_remains_unknown(self):
+        e,p=self.env(active=True);p.poll.return_value=0
+        self.assertFalse(e['stop']())
+        self.assertIs(e['_proc'],p)
+        self.assertIsNone(e['activity_observation']())
+        self.assertTrue(all(c.args==(42,0) for c in e['os'].killpg.call_args_list))
+
+    def test_group_permission_error_never_confirms_idle(self):
+        e,p=self.env(active=True);p.poll.return_value=0
+        e['os'].killpg.side_effect=PermissionError
+        self.assertFalse(e['stop']())
+        self.assertIsNone(e['activity_observation']())
+        e['os'].getpgid.assert_not_called()
+
+    def test_reader_alive_prevents_stop_confirmation(self):
+        e,p=self.env(active=True);p.poll.return_value=0
+        e['_thread']=SimpleNamespace(is_alive=lambda:True)
+        e['os'].killpg.side_effect=self.no_group
+        self.assertFalse(e['stop']())
+        self.assertIsNone(e['activity_observation']())
+        e['os'].killpg.assert_not_called()
+
+    def test_delayed_group_exit_confirms_without_repeat_signal(self):
+        e,p=self.env(active=True);p.poll.side_effect=[None,0,0]
+        e['os'].killpg.side_effect=[None,None,ProcessLookupError]
+        self.assertTrue(e['stop']())
+        self.assertIs(e['activity_observation'](),False)
+        self.assertEqual([c.args[1] for c in e['os'].killpg.call_args_list],[15,0,0])
+
+    def test_forced_exit_requires_positive_absence_of_group(self):
+        e,p=self.env(active=True);p.poll.side_effect=[None,-9]
+        p.wait.side_effect=TimeoutError
+        e['os'].killpg.side_effect=self.no_group
+        self.assertTrue(e['stop']())
+        self.assertEqual([c.args[1] for c in e['os'].killpg.call_args_list],[15,9,0])
+
+    def test_real_inert_child_process_exits_and_group_is_gone(self):
+        # Only a local sleep fixture, never a service or network tool.
+        proc=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'],
+                              start_new_session=True)
+        try:
+            e,_=self.env(proc=proc,active=True)
+            e.update(os=os,signal=signal,time=time)
+            self.assertTrue(e['stop']())
+            self.assertIs(e['activity_observation'](),False)
+            self.assertIsNotNone(proc.poll())
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(proc.pid,0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
 
     def test_repeated_stop_is_not_start(self):
         e,p=self.env()

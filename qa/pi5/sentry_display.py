@@ -43,6 +43,9 @@ class SentryDisplay(unittest.TestCase):
         (() => {
           window.calls=[];window.polls=[];
           window.setInterval=(cb,ms)=>{polls.push(cb);return polls.length;};
+          const realTimeout=window.setTimeout.bind(window),realClear=window.clearTimeout.bind(window);
+          window.setTimeout=(cb,ms,...args)=>{if(ms===16000){window.stopDeadline=cb;return 909090;}return realTimeout(cb,ms,...args);};
+          window.clearTimeout=(id)=>{if(id===909090){window.stopDeadline=null;return;}realClear(id);};
           const f=window.fixture;
           const response=(d,s=200)=>Promise.resolve(new Response(JSON.stringify(d),{status:s,headers:{'Content-Type':'application/json'}}));
           window.fetch=(url,options={})=>{
@@ -53,9 +56,14 @@ class SentryDisplay(unittest.TestCase):
              }
              if(u==='/vigie/monitor/data'){
                if(f.scenario==='status-unavailable')return Promise.reject(Error('Fixture unavailable'));
-               return response({active:f.scenario==='force-failed',force:false});
+               return response({active:f.scenario==='force-failed'||f.scenario.startsWith('stop-'),force:false});
              }
-             if(u.startsWith('/vigie/monitor/stop'))return response({ok:false,active:null},503);
+             if(u.startsWith('/vigie/monitor/stop')){
+               if(f.scenario==='stop-success')return response({ok:true,active:false,history_saved:true});
+               if(f.scenario==='stop-negative-idle')return response({ok:false,active:false},503);
+               if(f.scenario==='stop-waiting')return new Promise(resolve=>window.resolveStop=resolve);
+               return response({ok:false,active:null},503);
+             }
              if(u.startsWith('/vigie/monitor/force'))return response({ok:false,active:true,force:null},503);
              if(u.startsWith('/vigie/mine/')){
                if(f.scenario==='mark-success')return response({ok:true});
@@ -118,6 +126,35 @@ class SentryDisplay(unittest.TestCase):
         self.assertTrue(p.evaluate("calls.some(c=>c[0]==='/vigie/monitor/stop')"))
         self.assertFalse(p.evaluate("calls.some(c=>c[0]==='/vigie/monitor/start')"))
         self.assertIn("not confirmed",p.locator("#notice").inner_text())
+
+    def test_successful_stop_displays_confirmed_idle(self):
+        p=self.open(scenario='stop-success')
+        p.wait_for_function("document.getElementById('watch').textContent==='Stop'")
+        p.locator('#watch').click()
+        p.wait_for_function("document.getElementById('watch').textContent==='Watch'")
+        self.assertIn('stop observed',p.locator('#notice').inner_text())
+        self.assertTrue(p.locator('#watch').is_enabled())
+
+    def test_failed_stop_with_false_active_is_not_confirmed(self):
+        p=self.open(scenario='stop-negative-idle')
+        p.wait_for_function("document.getElementById('watch').textContent==='Stop'")
+        p.locator('#watch').click()
+        p.wait_for_function("document.getElementById('watch').textContent.includes('unknown')")
+        self.assertIn('not confirmed',p.locator('#notice').inner_text())
+        self.assertFalse(p.evaluate("calls.some(c=>c[0]==='/vigie/monitor/start')"))
+
+    def test_stop_deadline_keeps_stop_available_and_ignores_late_ack(self):
+        p=self.open(scenario='stop-waiting')
+        p.wait_for_function("document.getElementById('watch').textContent==='Stop'")
+        p.locator('#watch').click()
+        p.wait_for_function("typeof stopDeadline==='function' && typeof resolveStop==='function'")
+        self.assertTrue(p.locator('#watch').is_disabled())
+        p.evaluate('stopDeadline()')
+        p.wait_for_function("!document.getElementById('watch').disabled && document.getElementById('watch').textContent.includes('unknown')")
+        p.evaluate("resolveStop(new Response(JSON.stringify({ok:true,active:false})))")
+        p.wait_for_timeout(100)
+        self.assertIn('unknown',p.locator('#watch').inner_text())
+        self.assertFalse(p.evaluate("calls.some(c=>c[0]==='/vigie/monitor/start')"))
 
     def test_failed_setting_does_not_claim_success(self):
         p=self.open(scenario="force-failed")

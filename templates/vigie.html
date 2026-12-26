@@ -266,17 +266,26 @@
       stateBusy = true; stateEpoch++; updateWatch(); notice('');
       // Unknown never falls through to start. Existing Stop remains available.
       var stopping = monitoring !== false;
-      fetch(stopping ? '/vigie/monitor/stop' : '/vigie/monitor/start')
-        .then(function(r){ return r.json().then(function(j){ return {ok:r.ok,j:j}; }); })
-        .then(function(result){
+      var controller=stopping ? new AbortController() : null, timer;
+      if(stopping) notice('Waiting for stop confirmation…');
+      var transition=fetch(stopping ? '/vigie/monitor/stop' : '/vigie/monitor/start',
+        controller ? {signal:controller.signal} : undefined)
+        .then(function(r){ return r.json().then(function(j){ return {ok:r.ok,j:j}; }); });
+      if(stopping){
+        transition=Promise.race([transition,new Promise(function(_,reject){
+          timer=setTimeout(function(){controller.abort();reject(Error('Stop deadline'));},16000);
+        })]);
+      }
+      transition.then(function(result){
           var j = result.j;
           monitoring = stateValue(j.active); forcing = null;
-          if(!result.ok || j.ok !== true){
-            if(!stopping) monitoring = null;
+          if(!result.ok || j.ok !== true || (stopping && monitoring !== false)){
+            monitoring = null;
             notice(j.error || 'Watch transition not confirmed.');
           } else if(j.history_saved === false) notice(j.error || 'History write not confirmed.');
+          else if(stopping) notice('Watch stop observed.');
         }).catch(function(){ monitoring=null; forcing=null; notice('Watch transition not confirmed.'); })
-        .finally(function(){ stateBusy=false; updateWatch(); });
+        .finally(function(){clearTimeout(timer);stateBusy=false; updateWatch();});
     }
     function toggleForce(){
       if(monitoring !== true || forcing === null || stateBusy) return;
