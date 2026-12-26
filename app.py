@@ -2527,16 +2527,65 @@ def tile(z, x, y):
     return Response(_TILE_PLACEHOLDER, mimetype="image/png")
 
 
+_tiles_dl = {"active": False, "done": 0, "total": 0, "failures": 0}
+
+
+def _deg2tile(lat, lon, z):
+    import math
+    n = 2 ** z
+    xt = int((lon + 180.0) / 360.0 * n)
+    yt = int((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n)
+    return xt, yt
+
+
+def _download_area(tiles):
+    _tiles_dl.update({"active": True, "done": 0, "total": len(tiles), "failures": 0})
+    for (z, x, y) in tiles:
+        path = os.path.join(TILES_DIR, str(z), str(x), f"{y}.png")
+        if not os.path.exists(path):
+            data = fetch_osm_tile(z, x, y)
+            if data:
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "wb") as f:
+                        f.write(data)
+                except OSError:
+                    _tiles_dl["failures"] += 1
+                time.sleep(0.05)  # be gentle on the OSM tile servers
+            else:
+                _tiles_dl["failures"] += 1
+        _tiles_dl["done"] += 1
+    _tiles_dl["active"] = False
+
+
 @app.route("/tiles/save", methods=["POST"])
 def tiles_save():
-    # The public OSM tile service does not allow offline prefetch. Cached tiles
-    # and normal interactive requests are unaffected; no download is started.
-    return jsonify(error="Offline area downloads are disabled", available=False), 403
+    if _tiles_dl["active"]:
+        return jsonify(error="A download is already running"), 409
+    try:
+        south = float(request.form["south"]); west = float(request.form["west"])
+        north = float(request.form["north"]); east = float(request.form["east"])
+        zmin = int(request.form.get("zmin", 13)); zmax = int(request.form.get("zmax", 16))
+    except (KeyError, ValueError):
+        return jsonify(error="Bad bounds"), 400
+    tiles = []
+    for z in range(zmin, zmax + 1):
+        x1, y1 = _deg2tile(north, west, z)
+        x2, y2 = _deg2tile(south, east, z)
+        for x in range(min(x1, x2), max(x1, x2) + 1):
+            for y in range(min(y1, y2), max(y1, y2) + 1):
+                tiles.append((z, x, y))
+    CAP = 1500
+    if len(tiles) > CAP:
+        return jsonify(error=f"Too many tiles ({len(tiles)}). Zoom in first.",
+                       count=len(tiles)), 400
+    threading.Thread(target=_download_area, args=(tiles,), daemon=True).start()
+    return jsonify(total=len(tiles))
 
 
 @app.route("/tiles/status")
 def tiles_status():
-    return jsonify(active=False, done=0, total=0, failures=0, available=False)
+    return jsonify(_tiles_dl)
 
 
 # ---------- Connection ----------

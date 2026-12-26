@@ -93,10 +93,9 @@
 <body>
   <div class="ecran">
     <a class="back" href="/" aria-label="Back to home">&larr;</a>
-    <button class="savezone" id="savezone" type="button" aria-expanded="false" onclick="showOffline()">Offline</button>
+    <button class="savezone" id="savezone" type="button" onclick="saveArea()">&#x2b07; offline</button>
     <div class="gpsbadge" id="gpsbadge" role="status">GPS&hellip;</div>
     <div class="snapshotnote{% if not (source_available|default(true)) or not (whitelist_available|default(true)) %} warn{% endif %}" role="status">{% if not (source_available|default(true)) %}Observation data unavailable. Other records may be older.{% else %}Snapshot at page load. Records may be older.{% endif %}{% if not (whitelist_available|default(true)) %} Allowed list unavailable; authorization status unverified.{% endif %}</div>
-    <div class="offline-notice" id="offlineNotice" role="status" hidden>Cached map tiles remain available. Offline area downloads are disabled.</div>
     <div id="map"></div>
 
     {% if points %}
@@ -310,10 +309,42 @@
     });
     pollGps();
 
-    function showOffline(){
-      const notice=document.getElementById('offlineNotice');
-      notice.hidden=!notice.hidden;
-      document.getElementById('savezone').setAttribute('aria-expanded',String(!notice.hidden));
+    // Pre-download the visible area (a few zoom levels around the current one)
+    // into the local cache, so the map works offline later.
+    function saveArea() {
+      const el = document.getElementById('savezone');
+      const b = map.getBounds(), z = map.getZoom();
+      const body = new URLSearchParams({
+        south: b.getSouth(), west: b.getWest(),
+        north: b.getNorth(), east: b.getEast(),
+        zmin: Math.max(z - 1, 10), zmax: Math.min(z + 2, 17)
+      });
+      el.textContent = '…';
+      fetch('/tiles/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(r => r.json()).then(d => {
+        if (d.error) {
+          el.textContent = 'too big';
+          setTimeout(() => el.innerHTML = '&#x2b07; offline', 2500);
+          return;
+        }
+        pollTiles();
+      }).catch(() => { el.textContent = 'error'; });
+    }
+
+    function pollTiles() {
+      fetch('/tiles/status').then(r => r.json()).then(s => {
+        const el = document.getElementById('savezone');
+        if (s.active) {
+          el.textContent = s.done + '/' + s.total;
+          setTimeout(pollTiles, 600);
+        } else {
+          el.textContent = '\u2713 ' + s.done;
+          setTimeout(() => el.innerHTML = '&#x2b07; offline', 3000);
+        }
+      });
     }
   </script>
 </body>
