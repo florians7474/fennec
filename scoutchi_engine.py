@@ -151,9 +151,14 @@ def is_active():
             ["systemctl", "is-active", SERVICE],
             capture_output=True, text=True, timeout=10,
         )
-        return r.stdout.strip() == "active"
+        state = r.stdout.strip()
+        if r.returncode == 0 and state == "active":
+            return True
+        if r.returncode == 3 and state == "inactive":
+            return False
     except Exception:
-        return False
+        pass
+    return None  # failed or ambiguous query is not confirmed idle
 
 
 def start(mode="wide", target=None):
@@ -187,28 +192,40 @@ def _read_stats():
     try:
         with open(STATS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError):
-        return {}
+        return None
 
 
 def snapshot():
     """JSON-able state for the Scoutchi screen."""
     active = is_active()
-    stats = _read_stats()
+    raw = _read_stats()
+    stats = raw if isinstance(raw, dict) else {}
+    # Numeric fields remain compatible, but incomplete readings are not zeros.
+    keys = ("handshakes", "pmkid", "aps", "deauth")
+    stats_available = (isinstance(raw, dict)
+                       and all(type(stats.get(key)) is int and stats[key] >= 0
+                               for key in keys)
+                       and isinstance(stats.get("recent"), list)
+                       and all(isinstance(item, dict) for item in stats["recent"]))
+    def count(key):
+        value = stats.get(key)
+        return value if type(value) is int and value >= 0 else 0
     # Show the adapters that are plugged in right now so the second-adapter slot
     # reflects reality whether Scoutchi is running or not.
     adapters = detect_adapters()
     recent = stats.get("recent") if isinstance(stats.get("recent"), list) else []
     return {
         "active": active,
+        "stats_available": stats_available,
         "mode": stats.get("mode", "wide"),
         "target": stats.get("target"),
         "adapters": adapters,
         "adapter_count": len(adapters),
-        "handshakes": int(stats.get("handshakes", 0) or 0),
-        "pmkid": int(stats.get("pmkid", 0) or 0),
-        "aps": int(stats.get("aps", 0) or 0),
-        "deauth": int(stats.get("deauth", 0) or 0),
+        "handshakes": count("handshakes"),
+        "pmkid": count("pmkid"),
+        "aps": count("aps"),
+        "deauth": count("deauth"),
         "recent": recent[:20],
     }

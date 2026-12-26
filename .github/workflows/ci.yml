@@ -43,6 +43,9 @@ jobs:
       - name: Verify startup recovery and current architecture policy (mock imports only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_startup_recovery.py
 
+      - name: Verify Scoutchi status, stop acknowledgement and Echo read safety (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_scout_echo_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

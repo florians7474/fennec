@@ -194,3 +194,67 @@ policy assertion. No physical Pi 5 boot, peripheral test, actual concurrent
 application operation, process exit or real Scoutchi–Echo exchange was
 performed. The runtime-independence requirement and latest device validation
 remain unverified. No tag or release is created by this follow-up.
+
+## Scoutchi and Echo reliability / session summary follow-up
+
+Baseline: `b06987bfacf3e379660e57cc8b51bed4ec2445f9`. The user requested
+the reliability and interface work and a synthetic session history, with
+no additional retention rules or Fennec OS archival design. No capture
+engine, radio service script, data producer, application admission policy,
+or cross-application operational exchange was modified.
+
+| Finding | Scoped resolution |
+|---|---|
+| Scoutchi state-query error previously appeared idle | Only explicit successful active and explicit inactive observations are accepted; ambiguous status is unknown, and the existing action is refused when status is unknown. |
+| Missing/malformed statistics appeared as zero | The compatible numeric response includes an explicit availability flag; the UI withdraws statistics when unavailable, including the recent list, and keeps confirmed activity state separate. |
+| Stop request could be incorrectly logged as successful | Existing stop acknowledgement must succeed and the existing state observation must confirm inactive. Otherwise retain selection and show/log a generic unconfirmed outcome. No new start, stop, retry or transition is introduced. |
+| Suppressed action error | Fixed, allowlisted feedback in the Scoutchi display; no raw exception or operational data added. |
+| Echo GPS indicator accepted stale, invalid or HTTP-error readings | Status read is bounded and fails closed. Missing information clears the old green state. No new GPS source or collection mechanism. |
+| Absent/corrupt observation file appeared empty | Dict-compatible reader marks availability; map and home count explicitly identify unavailable data, and the existing Journal distinguishes unavailable from zero records. |
+| Untrusted map label interpreted as HTML | Popup text is built as DOM text nodes, including failure feedback; no new input or data source. |
+| Prior low risk displayed as confirmed robust | Risk view uses neutral/unverified presentation for other assessments; no new risk rules, per-network freshness fields, rankings, or classifications. The map explicitly identifies a page-load snapshot. |
+| Offline download claimed success despite partial failure / public provider prefetch disallowed | Existing public-provider area prefetch endpoint refuses requests, and Offline is informational. Existing map cache and normal interactive tile requests remain. No new provider or bulk mode; public offline prefetch requires a separate authorized solution under the OSM Tile Usage Policy. |
+| Echo small touch targets | Back, Offline, view and zoom controls are enlarged; attribution kept visible in the simulated 480 × 320 view. |
+| Session duration and history | Scoutchi derives journal-record intervals from fixed existing lifecycle events only. An absent, uncertain or incomplete interval is visibly not confirmed; no raw messages, target identifiers, geographic information, or operational statistics are included. |
+
+The journal remains the sole persistent source for the derived history. There
+is no new retention, archive, database, mission tracking, or deletion action.
+History follows the existing central journal's existing limits and clearing
+behavior. Durations describe journal-record intervals rather than
+independently measured uptime. A confirmed service observation is not a
+confirmation that every process has exited. No physical concurrent-operation,
+radio, actual GPS, thermal, autonomy, or throughput test was performed.
+The review is a self-review.
+
+The existing 156 test executions retain their pass results. The only change
+to the core test adapter is permitting the reviewed read-only getattr call
+for the home observation-source availability flag; its existing assertions
+and identifiers are unchanged. The new core tests simulate service-query
+failure, unavailable data, stop acknowledgement failure, inactive evidence,
+public prefetch refusal, and neutral session records; no real service or
+external request runs. The new Chromium tests mock all status responses and
+verify late reply rejection, missing data, neutral risk presentation, inert
+markup, original cache information, and touch targets at 320 × 480,
+480 × 320, 640 × 480 and 1280 × 720, plus Scoutchi error, statistics,
+duration and read-only history. One early popup fixture ran before map layout
+initialization; the fixture now waits for the map to be ready and passes
+without changing the production popup to satisfy the test. The browser
+fixtures do not contact actual networks, use live records or submit actions.
+
+| Current local regression evidence | Pass / total |
+|---|---:|
+| Core | 36/36 |
+| Original display suite | 36/36 |
+| Earlier recovery suites | 22/22 |
+| Shared stop guard | 7/7 |
+| Exclusive activity admission | 23/23 |
+| Previous Scoutchi and Journal display | 19/19 |
+| Previous startup recovery / policy | 13/13 |
+| New Scoutchi / Echo status, stop acknowledgement, read-only summary | 19/19 |
+| New Scoutchi / Echo display | 17/17 |
+| Total current test executions | 192/192 |
+
+The previous explicitly superseded zero-stop source heuristic remains part
+of the historical baseline, not the current policy. Device validation and
+full process independence remain unverified. No new version, branch, tag,
+or SD image is part of the change.

@@ -71,6 +71,9 @@
     .cap .nm span.pm { background:#0f5a4a; color:#9fe1cb; }
     .cap .nm span.sn { background:#21262d; color:#8b949e; }
     .cap .bs { font-family:ui-monospace,Consolas,monospace; font-size:10px; color:#8b949e; flex:0 0 auto; }
+    .notice { margin-top:8px; border-radius:8px; padding:8px 10px; color:#f0c478; background:#241a00; font-size:12px; }
+    #sessionAge { font-size:10px; color:#b3bdc8; margin-top:2px; }
+    .historylink { display:inline-flex; min-height:44px; align-items:center; color:#e6edf3; text-decoration:none; padding:8px 12px; border:1px solid #30363d; border-radius:8px; font-size:12px; }
     .empty { color:#8b949e; font-size:13px; text-align:center; margin-top:26px; line-height:1.7; }
   </style>
 </head>
@@ -79,6 +82,7 @@
     <a class="back" href="/" aria-label="Back to home">&larr;</a>
     <img class="tete" src="/static/scoutchi.png" alt="">
     <div class="title">Scoutchi</div>
+    <a class="historylink" href="/scoutchi/history">History</a>
     <span class="pill unknown" id="status" role="status">Checking…</span>
   </div>
 
@@ -88,11 +92,13 @@
       <a class="startbtn off" id="startbtn" role="link" aria-disabled="true" tabindex="-1">Unavailable</a>
     </div>
 
+    <div class="notice" id="actionNotice" role="status" hidden></div>
     <div class="scoutchiband">
       <img id="scoutchiface" src="/static/scoutchi6.png" alt="">
       <div class="sbtext">
         <div class="sstatus" id="sstatus">Waiting for status.</div>
         <div class="ssub" id="ssub"></div>
+        <div id="sessionAge" data-start="{{ recorded_start|default('', true) }}">Session duration: unknown</div>
       </div>
       <span class="deauth" id="deauthpill" style="display:none">⚡ <b id="deauthn">0</b> deauth
     </div>
@@ -117,6 +123,22 @@
       idle: ["/static/scoutchi6.png"],
       wide: ["/static/scoutchi1.png", "/static/scoutchi3.png", "/static/scoutchi5.png", "/static/scoutchi2.png", "/static/scoutchi4.png"]
     };
+    var noticed = new URLSearchParams(location.search).get('err');
+    var notices = {start:'Start request not confirmed.', stop:'Stop request not confirmed. Activity may still be running.', state:'Activity state unavailable. Request blocked.'};
+    if(Object.prototype.hasOwnProperty.call(notices,noticed)){
+      var actionNotice=document.getElementById('actionNotice');
+      actionNotice.textContent=notices[noticed]; actionNotice.hidden=false;
+    }
+    var recordedStart=Number(document.getElementById('sessionAge').dataset.start);
+    function showSessionAge(active){
+      var el=document.getElementById('sessionAge');
+      var elapsed=Date.now()/1000-recordedStart;
+      if(!active || !Number.isFinite(recordedStart) || recordedStart<=0 || elapsed<0){
+        el.textContent='Session duration: unknown'; return;
+      }
+      var minutes=Math.floor(elapsed/60);
+      el.textContent='Recorded session: '+Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'m';
+    }
     var faceSet = FACES.idle, faceI = 0, confirmedActive = false;
     var band = document.querySelector('.scoutchiband');
     var control = document.getElementById('startbtn');
@@ -159,6 +181,8 @@
       document.getElementById('sstatus').textContent='Status unavailable.';
       document.getElementById('ssub').textContent='Controls disabled until status is confirmed.';
       updateFace(false);
+      recordedStart=NaN;
+      showSessionAge(false);
       document.getElementById('slots').textContent='';
       document.getElementById('adapthint').style.display='none';
       ['c-hs','c-pm','c-ap'].forEach(function(id){document.getElementById(id).textContent='—';});
@@ -176,8 +200,10 @@
       st.className = 'pill ' + (s.active?'on':'idle');
       st.textContent = s.active ? 'Active' : 'Idle';
       document.getElementById('sstatus').textContent=s.active?'Activity confirmed.':'Idle.';
-      document.getElementById('ssub').textContent='Last confirmed status.';
+      document.getElementById('ssub').textContent=s.active?'Last confirmed status.':'Stored counters; not a current session.';
       updateFace(s.active);
+      if(!s.active) recordedStart=NaN;
+      showSessionAge(s.active);
 
       var ads = s.adapters || [];
       var noAdapter = !s.active && ads.length === 0;
@@ -192,11 +218,18 @@
       document.getElementById('slots').innerHTML = chip(ads[0]||null, 0) + chip(ads[1]||null, 1);
       // Two power-hungry adapters exceed the Pi's USB budget, so warn until a 2nd is in.
       document.getElementById('adapthint').style.display = ads.length < 2 ? 'block' : 'none';
+      var dp = document.getElementById('deauthpill');
+      if(s.stats_available === false){
+        document.getElementById('ssub').textContent='Statistics unavailable.';
+        ['c-hs','c-pm','c-ap'].forEach(function(id){document.getElementById(id).textContent='—';});
+        dp.style.display='none';
+        document.getElementById('list').innerHTML='<div class="empty">Statistics unavailable.</div>';
+        return;
+      }
       document.getElementById('c-hs').textContent = s.handshakes||0;
       document.getElementById('c-pm').textContent = s.pmkid||0;
       document.getElementById('c-ap').textContent = s.aps||0;
 
-      var dp = document.getElementById('deauthpill');
       if(s.active && (s.deauth||0) > 0){
         dp.style.display='inline-flex';
         document.getElementById('deauthn').textContent = (s.deauth||0).toLocaleString();
@@ -216,6 +249,7 @@
     var pending = null;
     function validState(s){
       return s && typeof s.active === 'boolean' && Array.isArray(s.adapters) && Array.isArray(s.recent)
+        && (typeof s.stats_available === 'undefined' || typeof s.stats_available === 'boolean')
         && ['handshakes','pmkid','aps','deauth'].every(function(key){
           return Number.isFinite(s[key]) && s[key] >= 0;
         });

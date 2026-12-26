@@ -27,6 +27,7 @@ except Exception:
     raise SystemExit(1)
 from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session, g, has_request_context
 from activity_safety import TransitionLock, local_states, refusal, owner_for_unit
+from activity_history import summarize_sessions
 
 app = Flask(__name__)
 # The kiosk browser caches static assets; restarting Fennec doesn't clear that
@@ -600,7 +601,9 @@ def log_echo_health(count, nogps):
     """Log Echo data health once per change: empty wardrive or captures without GPS."""
     if count != _echo_last["count"]:
         _echo_last["count"] = count
-        if count == 0:
+        if count == "unavailable":
+            log_event("echo", "warn", "Echo: observation data unavailable")
+        elif count == 0:
             log_event("echo", "warn", "Echo: wardrive empty (0 networks loaded)")
         else:
             log_event("echo", "info", "Echo: " + str(count) + " networks loaded")
@@ -1026,7 +1029,7 @@ def home():
         if active_mode == "vigie" and not vigie_monitor.monitor_state.get("active"):
             active_mode = None
         # Adjust only the local display value. GET must not clear a shared selection.
-        if active_mode == "scoutchi" and not scoutchi_engine.is_active():
+        if active_mode == "scoutchi" and scoutchi_engine.is_active() is False:
             active_mode = None
         # Echo is a viewer, not a service — show how many networks are mapped.
         bssids = set()
@@ -1034,10 +1037,11 @@ def home():
             gp = os.path.join(HANDSHAKES_DIR, c["file"].replace(".pcap", ".gps.json"))
             if os.path.exists(gp):
                 bssids.add(c["bssid"].upper())
-        for b in load_wardrive():
+        wd = load_wardrive()
+        for b in wd:
             bssids.add(b.upper())
         n = len(bssids)
-        echo_count = f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+        echo_count = (f"{n / 1000:.1f}k" if n >= 1000 else str(n)) if getattr(wd, "available", True) else "—"
         crashed = refresh_crashed()
     except OSError:
         # Never pass a partial snapshot to the interactive view. Do not retry
@@ -1829,13 +1833,22 @@ def crack_stop():
 
 WARDRIVE_FILE = "/etc/pwnagotchi/wardrive.json"
 
+class WardriveSnapshot(dict):
+    """Dict-compatible existing reader with explicit read availability."""
+    def __init__(self, data=None, *, available):
+        super().__init__(data or {})
+        self.available = available
+
+
 def load_wardrive():
     try:
         with open(WARDRIVE_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
-            return d if isinstance(d, dict) else {}
+            if isinstance(d, dict) and all(isinstance(v, dict) for v in d.values()):
+                return WardriveSnapshot(d, available=True)
     except (OSError, ValueError):
-        return {}
+        pass
+    return WardriveSnapshot(available=False)
 
 
 def _bettercap_creds():
@@ -1868,9 +1881,12 @@ def gps_state():
             headers={"Authorization": "Basic " + auth})
         with urllib.request.urlopen(req, timeout=3) as r:
             g = json.load(r).get("gps") or {}
-        return jsonify(ok=True,
-                       sats=int(g.get("NumSatellites") or 0),
-                       fix=str(g.get("FixQuality") or "0"))
+        if "NumSatellites" not in g or "FixQuality" not in g:
+            return jsonify(ok=False)
+        sats, fix = int(g["NumSatellites"]), str(g["FixQuality"])
+        if sats < 0 or not fix.isdecimal():
+            return jsonify(ok=False)
+        return jsonify(ok=True, sats=sats, fix=fix)
     except Exception:
         return jsonify(ok=False)  # bettercap/Scoutchi not running
 
@@ -1894,6 +1910,7 @@ def _risk_level(enc, wps):
 def map_view():
     seen = {r["bssid"].upper() for r in load_whitelist()}
     wd = load_wardrive()
+    source_available = getattr(wd, "available", True)
     wd_up = {k.upper(): v for k, v in wd.items()}  # for enc/wps lookup by BSSID
     try:
         verdicts = raton_engine.load_verdicts()
@@ -1953,23 +1970,23 @@ def map_view():
                 "risk": risk_for(key, w.get("enc"), w.get("wps"), w.get("name"), False),
                 "verdict": (verdicts.get(key) or {}).get("result"),
             }
-    log_echo_health(len(wd), sans_position)
+    log_echo_health(len(wd) if source_available else "unavailable", sans_position)
     return render_template("map.html", points=list(pts.values()),
-                           sans_position=sans_position)
+                           sans_position=sans_position,
+                           source_available=source_available)
 
 
 # ---------- Offline map tiles ----------
 # Fennec serves OSM tiles from a local cache so the map works with no internet
 # (nomadic use). A requested tile is served from disk if cached; otherwise, when
 # online, it is fetched from OSM, saved, and served; offline and uncached, a
-# neutral placeholder is returned. A "Save this area" action pre-fills the cache.
+# neutral placeholder is returned. Public-area prefetch is disabled.
 
 TILES_DIR = os.path.join(BASE, "tiles")
 import base64 as _b64
 _TILE_PLACEHOLDER = _b64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4//gFAAVPAqtspm6mAAAAAElFTkSuQmCC"
 )
-_tiles_dl = {"active": False, "done": 0, "total": 0, "failures": 0}
 
 
 def fetch_osm_tile(z, x, y):
@@ -2000,62 +2017,17 @@ def tile(z, x, y):
     return Response(_TILE_PLACEHOLDER, mimetype="image/png")
 
 
-def _deg2tile(lat, lon, z):
-    import math
-    n = 2 ** z
-    xt = int((lon + 180.0) / 360.0 * n)
-    yt = int((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n)
-    return xt, yt
-
-
-def _download_area(tiles):
-    _tiles_dl.update({"active": True, "done": 0, "total": len(tiles), "failures": 0})
-    for (z, x, y) in tiles:
-        path = os.path.join(TILES_DIR, str(z), str(x), f"{y}.png")
-        if not os.path.exists(path):
-            data = fetch_osm_tile(z, x, y)
-            if data:
-                try:
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    with open(path, "wb") as f:
-                        f.write(data)
-                except OSError:
-                    _tiles_dl["failures"] += 1
-                time.sleep(0.05)  # be gentle on the OSM tile servers
-            else:
-                _tiles_dl["failures"] += 1
-        _tiles_dl["done"] += 1
-    _tiles_dl["active"] = False
-
-
 @app.route("/tiles/save", methods=["POST"])
 def tiles_save():
-    if _tiles_dl["active"]:
-        return jsonify(error="A download is already running"), 409
-    try:
-        south = float(request.form["south"]); west = float(request.form["west"])
-        north = float(request.form["north"]); east = float(request.form["east"])
-        zmin = int(request.form.get("zmin", 13)); zmax = int(request.form.get("zmax", 16))
-    except (KeyError, ValueError):
-        return jsonify(error="Bad bounds"), 400
-    tiles = []
-    for z in range(zmin, zmax + 1):
-        x1, y1 = _deg2tile(north, west, z)
-        x2, y2 = _deg2tile(south, east, z)
-        for x in range(min(x1, x2), max(x1, x2) + 1):
-            for y in range(min(y1, y2), max(y1, y2) + 1):
-                tiles.append((z, x, y))
-    CAP = 1500
-    if len(tiles) > CAP:
-        return jsonify(error=f"Too many tiles ({len(tiles)}). Zoom in first.",
-                       count=len(tiles)), 400
-    threading.Thread(target=_download_area, args=(tiles,), daemon=True).start()
-    return jsonify(total=len(tiles))
+    # The public OSM tile service does not allow offline prefetch. Cached tiles
+    # and normal interactive requests are unaffected; no download is started.
+    return jsonify(error="Offline area downloads are disabled", available=False), 403
 
 
 @app.route("/tiles/status")
 def tiles_status():
-    return jsonify(_tiles_dl)
+    return jsonify(active=False, done=0, total=0, failures=0, available=False)
+
 
 # ---------- Connection ----------
 
@@ -2479,8 +2451,40 @@ def mole_relay():
 def scoutchi():
     nets = load_whitelist()
     nets.sort(key=lambda r: (r.get("name") or "").lower())
+    rows, _ = scoutchi_session_history()
+    recorded_start = rows[0]["start"] if rows and rows[0]["state"] == "No recorded stop" else None
     return render_template("scoutchi.html", whitelist=nets,
-                           err=request.args.get("err"))
+                           err=request.args.get("err"), recorded_start=recorded_start)
+
+
+def scoutchi_session_history():
+    try:
+        return summarize_sessions(read_events()), True
+    except (OSError, TypeError, ValueError, AttributeError):
+        return [], False
+
+
+@app.route("/scoutchi/history")
+def scoutchi_history():
+    rows, available = scoutchi_session_history()
+    def stamp(value):
+        if value is None:
+            return "—"
+        try:
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(value))
+        except (OverflowError, OSError, ValueError):
+            return "—"
+    def duration(value):
+        if value is None:
+            return "—"
+        hours, remainder = divmod(value, 3600)
+        minutes, _ = divmod(remainder, 60)
+        return f"{hours}h {minutes:02}m"
+    sessions = [dict(start=stamp(row["start"]), end=stamp(row["end"]),
+                     duration=duration(row["duration"]), state=row["state"])
+                for row in rows]
+    return render_template("scoutchi_history.html", sessions=sessions, available=available)
+
 
 @app.route("/scoutchi/state")
 def scoutchi_state():
@@ -2489,8 +2493,14 @@ def scoutchi_state():
 @app.route("/scoutchi/toggle")
 def scoutchi_toggle():
     """Start or stop the Wide sweep (Scoutchi's single harvesting mode)."""
-    if scoutchi_engine.is_active():
-        scoutchi_engine.stop()
+    active = scoutchi_engine.is_active()
+    if active is None:
+        log_event("scoutchi", "warn", "Scoutchi state unconfirmed")
+        return redirect(url_for("scoutchi", err="state"))
+    if active:
+        if not scoutchi_engine.stop() or scoutchi_engine.is_active() is not False:
+            log_event("scoutchi", "warn", "Scoutchi stop unconfirmed")
+            return redirect(url_for("scoutchi", err="stop"))
         if app_state["active_mode"] == "scoutchi":
             app_state["active_mode"] = None
         log_event("scoutchi", "info", "Scoutchi stopped")

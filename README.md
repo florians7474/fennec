@@ -49,6 +49,14 @@ The header shows the Pi's live connection, Ethernet, Wi-Fi with its SSID, or Off
 
 The table tracks individual module maturity. A tile may be visible while its module is still in development. A grey indicator with “Unknown” means that no current status is available. The Echo count is a snapshot taken when the home screen loads.
 
+**v1.4 display reliability:** Scoutchi shows unknown service state and unavailable
+statistics separately; its History view summarizes only existing lifecycle journal
+records. Echo's risk display treats an otherwise unverified assessment as
+unverified, not confirmed robust. Existing cached tiles remain available offline;
+public OSM area prefetch is disabled under its
+[Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/).
+The existing retention and storage configuration is unchanged.
+
 - **Scoutchi — active harvester.** Sweeps every channel on one or two adapters, continuously deauthenticating nearby access points to force reconnections, and captures both 4-way handshakes and clientless PMKIDs straight into Sly's folder. Built on bettercap, it supersedes Pwnagotchi: wider (2.4 + 5 GHz, two adapters in parallel) and active rather than passive, with an animated mascot and live counters (handshakes, PMKID, APs seen, deauth) in the tile. It also carries the GPS tagging and wardriving that feed Echo, so no separate capture daemon is needed.
 - **Echo — map & wardriving.** Plots captured handshakes by GPS and logs every network merely seen during a run (passive, WiGLE-style, via bettercap), placing seen networks at a signal-weighted **estimated position** refined on each pass. Two on-screen views: **Status** (whitelist / handshake / seen) and **Risk** (open or WEP, WPS, WPA2/3), with a real Sly crack verdict overriding the guess. Map tiles are cached locally and work offline, with a live GPS badge and outlier-trimmed centring.
 - **Sly — offline WPA cracking.** Runs a 9-stage escalation on your own captures (factory keys, ESSID profiling, known keys, dates, common passwords, keyboard patterns, mutation rules, then two one-hour deep passes) and grades the key's robustness, with a one-tap handoff to GPU cracking. Captures with no usable handshake are flagged, so a network is never wrongly reported as robust.

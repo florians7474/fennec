@@ -98,3 +98,23 @@ as fixed original assertions. The previous revision retains the exact original
 suite and baseline. The original suite was also re-executed against this
 change for comparison; its zero-shared-stop heuristic still fails by design.
 See REVIEW.md for the evidence and release gaps.
+
+## Scoutchi and Echo reliability / journal summaries (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_scout_echo_safety.py
+    FENNEC_ROOT=. python3 -B qa/pi5/scout_echo_display.py
+
+The 19 backend checks use only inert mocks, extracted reviewed functions and
+the pure journal summary helper. The 17 browser checks use the same headless
+Chromium and Jinja interpreter options as the earlier display tests; all
+requests are intercepted or mocked. The fixtures do not load live engines,
+execute service commands, contact GPS/OSM services, or access real records.
+The backend checks also run in CI.
+
+The existing lifecycle journal is the source of the session summary; it is
+not an independently verified uptime record. Entries without a matching
+recorded start or stop remain incomplete/unconfirmed. There is no separate
+archive or change to retention. Clearing the existing journal also removes
+its derived session summaries. The map snapshot notice does not imply
+per-record freshness. The offline map button is informational: existing
+cached tiles remain available, but public-provider area prefetch is refused.

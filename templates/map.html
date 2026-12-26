@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Map</title>
   <link rel="stylesheet" href="/static/leaflet/leaflet.css">
   <script src="/static/leaflet/leaflet.js"></script>
@@ -18,13 +18,13 @@
       position:absolute; top:10px; left:10px; z-index:1000;
       background:#161b22; color:#e6edf3; text-decoration:none;
       border:1px solid #30363d; border-radius:8px;
-      font-size:20px; line-height:1; padding:7px 11px;
+      font-size:20px; line-height:1; min-width:44px; min-height:44px; display:inline-flex; align-items:center; justify-content:center;
     }
     .savezone {
       position:absolute; top:10px; left:62px; z-index:1000;
       background:#161b22; color:#e6edf3; text-decoration:none; cursor:pointer;
       border:1px solid #30363d; border-radius:8px;
-      font-size:12px; font-weight:600; line-height:1; padding:10px 11px;
+      font-size:12px; font-weight:600; line-height:1; padding:8px 11px; min-height:44px; min-width:44px; font-family:inherit;
     }
     .gpsbadge {
       position:absolute; top:10px; left:50%; transform:translateX(-50%);
@@ -35,17 +35,25 @@
     .gpsbadge.ok { color:#06281b; background:#01F994; border-color:#01F994; }
     .gpsbadge.nofix { color:#1c1400; background:#d29922; border-color:#d29922; }
     .modebtn {
-      position:absolute; bottom:10px; right:10px; z-index:1000;
+      position:absolute; bottom:22px; right:10px; z-index:1000;
       background:#161b22; color:#e6edf3; cursor:pointer;
       border:1px solid #30363d; border-radius:8px;
-      font-size:12px; font-weight:600; line-height:1; padding:10px 12px;
+      font-size:12px; font-weight:600; line-height:1; padding:8px 12px; min-height:44px; min-width:44px; font-family:inherit;
     }
+    a:focus-visible, button:focus-visible { outline:2px solid #01f994; outline-offset:2px; }
+    .leaflet-control-zoom a { min-width:44px; min-height:44px; line-height:44px; }
+    .snapshotnote { position:absolute; z-index:1000; left:10px; top:62px; max-width:calc(100% - 78px);
+                    background:rgba(13,17,23,.9); color:#c9d1d9; padding:5px 8px; border-radius:8px; font-size:11px; }
+    .snapshotnote.warn { color:#f0c478; }
+    .offline-notice { position:absolute; z-index:1001; left:10px; top:96px;
+                     max-width:calc(100% - 20px); padding:8px; border-radius:8px;
+                     background:#161b22; color:#e6edf3; font-size:12px; }
     .modebtn::before { content:"view: "; color:#8b949e; }
     .legende {
-      position:absolute; bottom:10px; left:10px; z-index:1000;
+      position:absolute; bottom:22px; left:10px; z-index:1000;
       background:rgba(13,17,23,.85); color:#c9d1d9; font-size:10px;
       border:1px solid #30363d; border-radius:20px; padding:4px 10px;
-      display:flex; gap:10px; align-items:center;
+      display:flex; gap:8px; align-items:center; flex-wrap:wrap; max-width:calc(100% - 120px);
     }
     .legende .pt { display:inline-block; width:8px; height:8px; border-radius:50%;
       margin-right:4px; vertical-align:middle; }
@@ -59,7 +67,7 @@
     .pop .mono { font-family:ui-monospace,Consolas,monospace; font-size:11px; color:#8b949e; }
     .pop button {
       margin-top:8px; width:100%; border:none; background:#2ea043; color:#fff;
-      border-radius:8px; padding:7px 10px; font-size:12px; font-weight:600; cursor:pointer;
+      border-radius:8px; padding:7px 10px; min-height:44px; font-size:12px; font-weight:600; cursor:pointer;
     }
     .pop .ok { color:#2ea043; font-weight:600; }
     .pop .ko { color:#da3633; font-size:11px; }
@@ -67,21 +75,31 @@
     /* Portrait (90/270): the top overlays collide at 320px wide (the centered
        GPS badge runs into the back/offline buttons). Drop the badge onto its
        own row just below them, left-aligned. */
-    html[data-portrait] .gpsbadge { top:52px; left:10px; transform:none; }
+    html[data-portrait] .gpsbadge { top:62px; left:10px; transform:none; }
+    html[data-portrait] .snapshotnote { top:104px; }
+    html[data-portrait] .offline-notice { top:138px; }
+    @media(max-width:390px) {
+      .gpsbadge { top:62px; left:10px; transform:none; }
+      .snapshotnote { top:104px; }
+      .offline-notice { top:138px; }
+      .legende { bottom:72px; max-width:calc(100% - 20px); }
+    }
     /* Lift the legend above the view button so they don't overlap at the
        bottom in the narrow portrait width. */
-    html[data-portrait] .legende { bottom:50px; }
+    html[data-portrait] .legende { bottom:72px; max-width:calc(100% - 20px); }
   </style>
 </head>
 <body>
   <div class="ecran">
-    <a class="back" href="/">&larr;</a>
-    <a class="savezone" id="savezone" onclick="saveArea()">&#x2b07; offline</a>
-    <div class="gpsbadge" id="gpsbadge">GPS&hellip;</div>
+    <a class="back" href="/" aria-label="Back to home">&larr;</a>
+    <button class="savezone" id="savezone" type="button" aria-expanded="false" onclick="showOffline()">Offline</button>
+    <div class="gpsbadge" id="gpsbadge" role="status">GPS&hellip;</div>
+    <div class="snapshotnote{% if not (source_available|default(true)) %} warn{% endif %}" role="status">{% if not (source_available|default(true)) %}Observation data unavailable. Other records may be older.{% else %}Snapshot at page load. Records may be older.{% endif %}</div>
+    <div class="offline-notice" id="offlineNotice" role="status" hidden>Cached map tiles remain available. Offline area downloads are disabled.</div>
     <div id="map"></div>
 
     {% if points %}
-    <div class="modebtn" id="modebtn" onclick="toggleMode()">status</div>
+    <button type="button" class="modebtn" id="modebtn" aria-label="Change map view" aria-pressed="false" onclick="toggleMode()">status</button>
     <div class="legende" id="leg-status">
       <span><span class="pt" style="background:#2ea043"></span>allowed</span>
       <span><span class="pt" style="background:#d29922"></span>handshake</span>
@@ -91,11 +109,10 @@
     <div class="legende" id="leg-risk" style="display:none">
       <span><span class="pt" style="background:#da3633"></span>critical</span>
       <span><span class="pt" style="background:#d29922"></span>weak</span>
-      <span><span class="pt" style="background:#2ea043"></span>solid</span>
-      <span><span class="pt" style="background:#8b949e"></span>unknown</span>
+      <span><span class="pt" style="background:#8b949e"></span>unverified</span>
     </div>
     {% else %}
-    <div class="vide">No geolocated handshake yet.<br>Capture outdoors with a GPS fix to see points here.
+    <div class="vide">No observations to display at this time.
       {% if sans_position %}<br><span style="font-size:11px">({{ sans_position }} handshake(s) captured without a GPS fix)</span>{% endif %}
     </div>
     {% endif %}
@@ -145,7 +162,7 @@
     }
 
     const COUL_OK = '#2ea043', COUL_HS = '#d29922', COUL_VU = '#8b949e';
-    const RISK = { crit: '#da3633', high: '#d29922', low: '#2ea043' };
+    const RISK = { crit: '#da3633', high: '#d29922' }; // other results remain unverified
     const marqueurs = [];
     let mode = 'status';  // 'status' | 'risk'
 
@@ -176,45 +193,44 @@
     function toggleMode() {
       mode = (mode === 'status') ? 'risk' : 'status';
       document.getElementById('modebtn').textContent = mode === 'risk' ? 'risk' : 'status';
+      document.getElementById('modebtn').setAttribute('aria-pressed',String(mode==='risk'));
       recolor();
     }
 
-    function popupContent(p, i) {
-      let html = '<div class="pop"><b>' + p.name + '</b><br>'
-               + '<span class="mono">' + p.bssid + '</span>';
-      if (p.verdict === 'cracked') {
-        html += '<br><span class="ko">key cracked (weak)</span>';
-      } else if (p.verdict === 'robust') {
-        html += '<br><span class="ok">robust (Sly tested)</span>';
+    function popupContent(p, i, feedback) {
+      const box = document.createElement('div'); box.className='pop';
+      function line(tag, value, cls) {
+        const node=document.createElement(tag); node.textContent=value==null?'':String(value);
+        if(cls) node.className=cls;
+        box.appendChild(node); box.appendChild(document.createElement('br'));
       }
-      if (p.autorise) {
-        html += '<br><span class="ok">in whitelist</span>';
-      } else {
-        html += '<button onclick="addToWhitelist(' + i + ')">add to whitelist</button>';
+      line('b',p.name);
+      line('span',p.bssid,'mono');
+      if(p.verdict) line('span','Prior assessment recorded; not proof of security.');
+      if(p.autorise) line('span','in whitelist','ok');
+      if(feedback) line('span',feedback,'ko');
+      if(!p.autorise){
+        const button=document.createElement('button'); button.type='button';
+        button.textContent=feedback?'retry':'add to whitelist';
+        button.addEventListener('click',()=>addToWhitelist(i,button));
+        box.appendChild(button);
       }
-      return html + '</div>';
+      return box;
     }
 
-    function addToWhitelist(i) {
-      const p = points[i];
-      const m = marqueurs[i];
-      const body = new URLSearchParams({ name: p.name, bssid: p.bssid });
-      fetch('/whitelist/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(r => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        p.autorise = true;
-        const c = colorFor(p);
-        m.setStyle({ color: c, fillColor: c });
-        m.setPopupContent(popupContent(p, i));
-      }).catch(() => {
-        m.setPopupContent('<div class="pop"><b>' + p.name + '</b><br>'
-          + '<span class="mono">' + p.bssid + '</span>'
-          + '<br><span class="ko">add failed, tap again</span>'
-          + '<button onclick="addToWhitelist(' + i + ')">retry</button></div>');
-      });
+    function addToWhitelist(i,button) {
+      const p=points[i], m=marqueurs[i];
+      if(button.disabled) return;
+      button.disabled=true;
+      const body=new URLSearchParams({name:p.name,bssid:p.bssid});
+      fetch('/whitelist/add',{
+        method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body.toString()
+      }).then(r=>{
+        if(!r.ok || new URL(r.url,location.href).pathname!=='/whitelist') throw new Error('Unconfirmed');
+        p.autorise=true;
+        const c=colorFor(p); m.setStyle({color:c,fillColor:c});
+        m.setPopupContent(popupContent(p,i));
+      }).catch(()=>m.setPopupContent(popupContent(p,i,'Request not confirmed.')));
     }
 
     // Recenter after the container has its final size. In portrait the rotation
@@ -244,61 +260,59 @@
     }
     setTimeout(fit, 150);
 
-    // Live GPS indicator so the fix can be checked on the device (e.g. in the
-    // car) without SSH. Needs Scoutchi running (bettercap provides the GPS).
-    function pollGps() {
-      fetch('/gps').then(r => r.json()).then(s => {
-        const el = document.getElementById('gpsbadge');
-        if (!s.ok) {
-          el.className = 'gpsbadge';
-          el.textContent = 'GPS: start Scoutchi';
-        } else if (s.fix !== '0' && s.sats >= 4) {
-          el.className = 'gpsbadge ok';
-          el.textContent = 'GPS fix · ' + s.sats + ' sats';
-        } else {
-          el.className = 'gpsbadge nofix';
-          el.textContent = 'GPS: no fix (' + s.sats + ')';
-        }
-      }).catch(() => {}).finally(() => setTimeout(pollGps, 3000));
+    // A disconnected provider never leaves the previous green indicator.
+    let gpsPending=null, gpsTimer=null;
+    const gpsEl=document.getElementById('gpsbadge');
+    function gpsUnknown(){
+      gpsEl.className='gpsbadge';gpsEl.textContent='GPS: unknown';
     }
+    function expireGps(req){
+      if(gpsPending!==req) return;
+      gpsPending=null;clearTimeout(req.deadline);req.controller.abort();gpsUnknown();
+    }
+    async function pollGps(){
+      if(document.hidden || gpsPending) return;
+      clearTimeout(gpsTimer);
+      const req={controller:new AbortController()};gpsPending=req;
+      req.deadline=setTimeout(()=>{
+        expireGps(req);
+        if(!document.hidden) gpsTimer=setTimeout(pollGps,3000);
+      },6000);
+      try {
+        const response=await fetch('/gps',{cache:'no-store',signal:req.controller.signal,redirect:'error'});
+        if(!response.ok) throw new Error('Unavailable');
+        const s=await response.json();
+        if(gpsPending!==req) return;
+        if(!s || s.ok!==true || !Number.isInteger(s.sats) || s.sats<0 ||
+           typeof s.fix!=='string' || !/^\d+$/.test(s.fix)) {
+          gpsUnknown();
+        } else if(Number(s.fix)>0 && s.sats>=4){
+          gpsEl.className='gpsbadge ok';gpsEl.textContent='GPS fix · '+s.sats+' sats';
+        } else {
+          gpsEl.className='gpsbadge nofix';gpsEl.textContent='GPS: no fix';
+        }
+      } catch(e) {
+        if(gpsPending===req) gpsUnknown();
+      } finally {
+        clearTimeout(req.deadline);
+        if(gpsPending===req){
+          gpsPending=null;
+          if(!document.hidden) gpsTimer=setTimeout(pollGps,3000);
+        }
+      }
+    }
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden){
+        clearTimeout(gpsTimer);
+        if(gpsPending) expireGps(gpsPending);else gpsUnknown();
+      } else pollGps();
+    });
     pollGps();
 
-    // Pre-download the visible area (a few zoom levels around the current one)
-    // into the local cache, so the map works offline later.
-    function saveArea() {
-      const el = document.getElementById('savezone');
-      const b = map.getBounds(), z = map.getZoom();
-      const body = new URLSearchParams({
-        south: b.getSouth(), west: b.getWest(),
-        north: b.getNorth(), east: b.getEast(),
-        zmin: Math.max(z - 1, 10), zmax: Math.min(z + 2, 17)
-      });
-      el.textContent = '…';
-      fetch('/tiles/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(r => r.json()).then(d => {
-        if (d.error) {
-          el.textContent = 'too big';
-          setTimeout(() => el.innerHTML = '&#x2b07; offline', 2500);
-          return;
-        }
-        pollTiles();
-      }).catch(() => { el.textContent = 'error'; });
-    }
-
-    function pollTiles() {
-      fetch('/tiles/status').then(r => r.json()).then(s => {
-        const el = document.getElementById('savezone');
-        if (s.active) {
-          el.textContent = s.done + '/' + s.total;
-          setTimeout(pollTiles, 600);
-        } else {
-          el.textContent = '✓ ' + s.done;
-          setTimeout(() => el.innerHTML = '&#x2b07; offline', 3000);
-        }
-      });
+    function showOffline(){
+      const notice=document.getElementById('offlineNotice');
+      notice.hidden=!notice.hidden;
+      document.getElementById('savezone').setAttribute('aria-expanded',String(!notice.hidden));
     }
   </script>
 </body>

@@ -598,8 +598,9 @@ console -> fennec, the folder was not).
   Fennec serves map tiles from a local cache (tiles/ dir) through a /tiles proxy
   that reads from disk, else fetches from OSM and caches when online, else
   returns a light placeholder; Leaflet is vendored in static/ so the map needs no
-  CDN; an "offline" button pre-downloads the visible area (bounded, run in a
-  background thread with a /tiles/status poll). A /gps route plus a badge on
+  CDN. The previous public-area pre-download feature is now disabled on
+  v1.4 pending an explicitly authorized offline provider; existing cached
+  tiles remain untouched. A /gps route plus a badge on
   Echo shows the live satellite fix on the device (for checking in the car without
   SSH). Centering fits the bulk of the points, dropping far outliers.
 - Nomadic Wi-Fi reconnection: NetworkManager now retries autoconnect forever
@@ -621,3 +622,14 @@ console -> fennec, the folder was not).
 - The UI is designed for a 480x320 landscape screen. In portrait it overflows
   horizontally; the whitelist edit modal is anchored and sized to stay usable
   with the on-screen keyboard, but full portrait layout support is not done.
+
+
+### v1.4 Scoutchi / Echo display reliability follow-up
+
+The existing risk classification data is not extended. The displayed low-risk
+color is now neutral/unverified, and prior assessments are not presented as
+proof of security. The map is explicitly a snapshot at page load, not a live
+or per-record freshness guarantee. The GPS badge clears on failed, expired or
+invalid replies. The Scoutchi session summary is derived solely from existing
+central journal lifecycle entries, with incomplete or unconfirmed intervals
+visible as such. No new history store or retention policy is introduced.
