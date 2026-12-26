@@ -11,7 +11,8 @@ import mole_engine
 import scoutchi_engine
 import hugin
 import hugin_msf
-from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session
+from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session, g, has_request_context
+from activity_safety import TransitionLock, local_states, refusal, owner_for_unit
 
 app = Flask(__name__)
 # The kiosk browser caches static assets; restarting Fennec doesn't clear that
@@ -417,12 +418,79 @@ def deauth_possible(security, pmf=None):
     s = security.upper()
     return not ("WPA3" in s and "WPA2" not in s)
 
+# Serialize activity-changing requests, including existing stop requests. Passive
+# views do not acquire this lock. The guard adds refusals only; it never starts
+# an activity or automatically transfers ownership.
+_activity_transition = TransitionLock()
+_ACTIVITY_TRANSITIONS = frozenset({
+    'toggle', 'mirage_start', 'mirage_stop', 'mirage_deauth_start',
+    'mirage_deauth_stop', 'wps_start', 'wps_stop', 'crack_test', 'crack_stop',
+    'vigie_monitor_start', 'vigie_monitor_stop', 'vigie_monitor_force', 'vigie_ports',
+    'scoutchi_toggle', 'mole_toggle', 'mole_crack', 'mole_relay',
+    'hugin_msf_scan', 'hugin_msf_connect', 'hugin_msf_disconnect',
+    'hugin_run', 'hugin_session_run',
+})
+# A remote operation has no locally authoritative stop confirmation. Keep its
+# actions closed under exclusive mode; local analysis and existing views remain.
+_UNVERIFIED_REMOTE_ACTIONS = frozenset({
+    'hugin_msf_scan', 'hugin_msf_connect', 'hugin_run', 'hugin_session_run',
+})
+
+@app.before_request
+def _protect_activity_transition():
+    endpoint = request.endpoint
+    if endpoint in _UNVERIFIED_REMOTE_ACTIONS:
+        code, reason = refusal('hugin', {})
+        abort(code, description=reason)
+    if endpoint not in _ACTIVITY_TRANSITIONS:
+        return
+    if not _activity_transition.acquire():
+        abort(409, description="Another activity transition is in progress. Request blocked.")
+    g.activity_transition_held = True
+    if _activity_transition.has_pending:
+        _activity_transition.observe(_activity_states())
+
+@app.teardown_request
+def _release_activity_transition(error):
+    if getattr(g, 'activity_transition_held', False):
+        g.activity_transition_held = False
+        _activity_transition.release()
+
+
+def _activity_states():
+    try:
+        return local_states({
+            'cracking': raton_engine.crack_state.get('active'),
+            'vigie': vigie_monitor.monitor_state.get('active'),
+            'mole': mole_engine.crack_state.get('running'),
+        })
+    except (AttributeError, TypeError, ValueError, OSError):
+        # Missing state is uncertainty, not evidence that the activity is idle.
+        return {}
+
+
+def _require_activity_idle(owner, *, reserve=True):
+    if not has_request_context() or not getattr(g, 'activity_transition_held', False):
+        abort(503, description="Activity safety guard is not held. Request blocked.")
+    decision = _activity_transition.check(owner, _activity_states(),
+                                          app_state.get('active_mode'), reserve=reserve)
+    if decision is not None:
+        code, reason = decision
+        abort(code, description=reason)
+
+
 def _systemctl(action, service):
+    if action == "start":
+        # Outside the catch below so a refusal cannot turn into an ignored False.
+        _require_activity_idle(owner_for_unit(service))
     try:
         subprocess.run(
             ["sudo", "-n", "/usr/bin/systemctl", action, service],
             check=True, capture_output=True, timeout=20,
         )
+        if action == "stop" and has_request_context() and getattr(g, 'activity_transition_held', False):
+            if _activity_transition.has_pending:
+                _activity_transition.confirm_stop(owner_for_unit(service), _activity_states())
         return True
     except Exception:
         return False
@@ -1579,6 +1647,7 @@ def crack_test(bssid):
         stop("bjorn")
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
+    _require_activity_idle("cracking")
     app_state["active_mode"] = "cracking"
     app_state["network"] = capture["name"]
     pcap = os.path.join(HANDSHAKES_DIR, capture["file"])
@@ -2265,6 +2334,7 @@ def vigie_ports(ip):
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
         return jsonify({"ports": [], "type": "Unknown", "hote": None})
     d = last_scan.get(ip) or {}
+    _require_activity_idle("vigie", reserve=False)
     ports = scan_ports(ip)
     return jsonify({"ports": ports,
                     "type": guess_type(ports, d.get("vendor")),
@@ -2279,6 +2349,7 @@ def vigie_monitor_start():
         raton_engine.stop()
     ip = local_ip()
     prefix = ".".join(ip.split(".")[:3]) + "." if ip else None
+    _require_activity_idle("vigie")
     ok = vigie_monitor.start(prefix)
     if ok:
         app_state["active_mode"] = "vigie"
@@ -2303,6 +2374,7 @@ def vigie_monitor_force():
     # Only while watching: the DoT/DoH block sits on the MITM-forwarded traffic.
     if not vigie_monitor.monitor_state["active"]:
         return jsonify({"active": False, "force": False})
+    _require_activity_idle("vigie")
     force = vigie_monitor.force_dns(request.args.get("on") == "1")
     return jsonify({"active": True, "force": force})
 
@@ -2349,6 +2421,7 @@ def mole_toggle():
         mole_engine.stop_relay()
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
+    _require_activity_idle("mole")
     if mole_engine.start():
         log_event("mole", "info", "Mole started on " + conn["name"])
     else:
@@ -2361,6 +2434,7 @@ def mole_state():
 
 @app.route("/mole/crack")
 def mole_crack():
+    _require_activity_idle("mole")
     return jsonify({"started": mole_engine.crack()})
 
 @app.route("/mole/relay")
@@ -2378,6 +2452,7 @@ def mole_relay():
         mole_engine.stop()
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
+    _require_activity_idle("mole")
     if mole_engine.start_relay():
         log_event("mole", "info", "Mole relay started on " + conn["name"])
     else:
@@ -2412,6 +2487,7 @@ def scoutchi_toggle():
         stop(app_state["active_mode"])
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
+    _require_activity_idle("scoutchi")
     if scoutchi_engine.start("wide"):
         app_state["active_mode"] = "scoutchi"
         log_event("scoutchi", "info", "Scoutchi sweeping")

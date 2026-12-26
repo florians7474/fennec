@@ -68,3 +68,25 @@ The shared stop guard previously discarded the boolean result of each stop reque
 The regression checks exercise a generic dummy service mapping and mocked stop outcomes. On the preceding commit `4df34a8`, five of the six initial assertions failed and the existing success assertion passed. On this follow-up, all six pass. A seventh conservative source assertion confirms direct callers do not enclose the stop request in a local catch. These checks do not prove that a successful command implies complete process exit, cover thread-backed activities, or establish that a previous activity is stopped on every possible transition. The existing read-only view checks remain unchanged. Live concurrent operation and complete lifecycle exclusivity remain unverified. Only the guard failure behavior is validated here.
 
 The mock-only stop safety tests are also executed by the existing CI workflow. Earlier checks have not been removed or weakened.
+
+## Strict exclusive activity admission follow-up
+
+The owner reported successful operation of `e9fb3d7` on the Pi 5 and asked for strict exclusivity with the Echo consultation view accessible during Scoutchi activity. The defensive follow-up adds a denial-only local admission check and serializes the existing activity-changing requests using a process-local nonblocking lock. It does not add automated start, stop, retry or handoff operations. Existing operation calls are unchanged. Where the old code already attempts a stop before a launch, the local state check follows that stop and precedes the existing launch. A conflicting or unknown peer state blocks the request. A possible asynchronous start is reserved until observed busy or a successful existing stop has confirmed the owner idle. The passive Echo view does not acquire the transition lock or invoke the admission check.
+
+| Application | Scope of new restriction |
+|---|---|
+| Echo | Passive consultation is outside transition admission. No real data exchange was tested. |
+| Scoutchi, Bjorn, Mirage, Sly, Sentry, Mole | Existing local launch/action sites have an additional refusal based on locally managed service/flag observations; no new lifecycle automation. |
+| Hugin | The existing remote activity initiation requests are refused because no authoritative remote stop observation is available locally. Consultation remains accessible. |
+
+The local query treats unavailable or malformed status as unknown. It never contacts a remote service, observes operational data, or modifies system services. A service's explicit `not-found` and `inactive` status is idle evidence only on a successful query. A failed query or ambiguous state may conservatively block launches. Asynchronous activity may also remain blocked if its start was never observed and no stop can be confirmed. A process-local lock and reservation do not cover external programs, multiple independent launcher processes or pre-existing remote sessions. Stop success/status observations do not constitute independent proof of absence of orphan child processes. Real Pi 5 behavior and end-to-end operation exclusivity are unverified. In particular this is a deliberate restriction of Hugin remote actions, not a fully functional runtime validation of all eight applications.
+
+| Regression evidence | Result |
+|---|---:|
+| Original core suite (unchanged) | 34/36 |
+| Original display suite (unchanged) | 36/36 |
+| Earlier recovery suites | 22/22 |
+| Shared stop guard | 7/7 |
+| Exclusive activity admission, mock-only checks | 23/23 |
+
+All 99 earlier passing checks still pass. The original two source findings are retained for comparison. The requirement for zero shared stop calls is incompatible with the clarified exclusivity rule and is not treated as an acceptance criterion; the optional-import finding remains open. The new tests cover conflict and unknown outcomes for every ordered pair of the six local owners (30 each), the remote refusal, read-only status parsing, serialization, uncertain starts, and the isolated Echo-view exception with Scoutchi busy. Physical tests of the new safety guard are still required.

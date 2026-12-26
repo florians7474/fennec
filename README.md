@@ -9,6 +9,8 @@ A full-chain network audit and monitoring console on a Raspberry Pi 5.
 
 **v1.4 development branch for Raspberry Pi 5.** The home screen presents separate tiles. Some components still share startup dependencies and lifecycle controls. Full application isolation is unverified. This branch is not a published SD image.
 
+**Strict activity safety mode.** Existing local activity launches are subject to an additional refusal if another managed local activity is active, its status is uncertain, or an earlier launch has not been observed or confirmed stopped. Read-only views remain accessible. Remote activity initiation through Hugin is refused because the local guard has no authoritative remote stop observation. Hugin consultation remains available. This is a conservative development-branch safety restriction, and physical Pi 5 validation of the new guard is pending.
+
 It also works as a hands-on sandbox for learning offensive security end to end, from the air to post-access reconnaissance, exploitation and surveillance. The cracking stage aims at weak and default keys rather than brute-forcing strong WPA2. Use it only on networks you own or are explicitly authorized to test.
 
 ## Preview

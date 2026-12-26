@@ -47,3 +47,9 @@ The second command uses the same Chromium and Jinja interpreter options as the e
     FENNEC_ROOT=. python3 -B qa/pi5/test_stop_safety.py
 
 The test extracts only the generic stop guard and uses dummy service names and mock command outcomes. It never imports an operational engine or issues a real service command. It checks refusal on missing targets and failed stop results, unchanged ordering on the existing success path, and the absence of an enclosing catch in direct callers. This does not establish process exit, new activity eligibility, or coverage of every request path.
+
+## Exclusive activity admission (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_activity_safety.py
+
+The tests use only synthetic unit states, dummy systemd command results, in-memory reservations and isolated request hooks. They cover every ordered pair of the six locally observed application owners, missing evidence, the unverified remote owner, and access to a passive view while a local activity is busy. No real service or remote activity is launched, stopped or queried. This test is also part of CI.

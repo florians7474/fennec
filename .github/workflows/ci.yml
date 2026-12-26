@@ -37,6 +37,9 @@ jobs:
       - name: Verify the shared stop safety guard (mock services only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_stop_safety.py
 
+      - name: Verify exclusive activity admission (mock observations only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_activity_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 
