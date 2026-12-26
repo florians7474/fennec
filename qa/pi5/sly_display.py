@@ -130,6 +130,29 @@ class SlyDisplay(DisplayBase):
                 self.p.keyboard.press("Home")
                 self.p.wait_for_function("document.querySelector('.kiosk-scroll').scrollTop===0")
 
+    def test_unchanged_report_warning_does_not_change_activity_or_stop(self):
+        self.open()
+        self.p.evaluate("""()=>{mockState=()=>({active:true,finished:false,stage_num:3,stage_total:9,stage:'Synthetic progress',tested:0,total:100,speed:0,candidate:'Fixture',log:[],progress_observation:{state:'unchanged',unchanged_seconds:20}});tick()}""")
+        self.p.wait_for_function("document.getElementById('progressnotice').textContent.includes('20 s')")
+        self.assertTrue(self.p.locator('#progressnotice').is_visible())
+        self.assertEqual(self.p.locator('#tested').inner_text(),'0 keys')
+        self.assertEqual(self.p.locator('#status').inner_text(),'Activity observed')
+        self.assertTrue(self.p.locator('#stopbtn').is_enabled())
+        self.assertFalse(self.p.locator('#final').is_visible())
+        self.assertNotIn('/cracking/stop',self.p.evaluate('mockRequests'))
+        self.p.evaluate("""()=>{mockState=()=>({active:true,finished:false,stage_num:3,stage_total:9,stage:'Synthetic progress',tested:1,total:100,speed:0,candidate:'Fixture',log:[],progress_observation:{state:'observing',unchanged_seconds:0}});tick()}""")
+        self.p.wait_for_function("document.getElementById('tested').textContent==='1 keys'")
+        self.assertFalse(self.p.locator('#progressnotice').is_visible())
+
+    def test_unavailable_report_does_not_display_false_zero(self):
+        self.open()
+        self.p.evaluate("""()=>{mockState=()=>({active:true,finished:false,stage_num:3,stage_total:9,stage:'Synthetic progress',total:100,speed:0,log:[],progress_observation:{state:'unavailable',unchanged_seconds:null}});tick()}""")
+        self.p.wait_for_function("document.getElementById('progressnotice').textContent.includes('unavailable')")
+        self.assertEqual(self.p.locator('#tested').inner_text(),'—')
+        self.assertTrue(self.p.locator('#stopbtn').is_enabled())
+        self.refresh('offline');self.unknown()
+        self.assertTrue(self.p.locator('#progressnotice').is_hidden())
+
     def test_response_freshness_does_not_infer_completion(self):
         self.open(mode="longlog")
         self.p.wait_for_function("document.querySelector('#status-age').textContent.startsWith('Last status received:')")

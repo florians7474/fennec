@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT=Path(os.environ.get("FENNEC_ROOT",".")).resolve()
+sys.path.insert(0,str(ROOT))
+from progress_observation import ProgressObservation
 def isolate(filename,names,env):
     tree=ast.parse((ROOT/filename).read_text())
     selected=[]
@@ -206,16 +208,98 @@ class StopRoute(unittest.TestCase):
         env['_activity_states'].assert_not_called()
         env['sly_history_event'].assert_called_once_with('local','uncertain')
 
+class ProgressReporting(unittest.TestCase):
+    def fixture(self):
+        now=[0.0]
+        observer=ProgressObservation(clock=lambda:now[0])
+        def sample(t,**changes):
+            now[0]=t
+            data=dict(active=True,finished=False,stop_pending=False,determinate=True,phase=3,count=0)
+            data.update(changes)
+            return observer.observe(**data)
+        return sample
+
+    def test_fresh_unchanged_counter_warns_once_and_change_clears(self):
+        sample=self.fixture()
+        for t in (0,4,8,12,16,19):
+            status,event=sample(t)
+            self.assertEqual(status["state"],"observing")
+            self.assertIsNone(event)
+        status,event=sample(20)
+        self.assertEqual(status,{"state":"unchanged","unchanged_seconds":20})
+        self.assertEqual(event,"report-unchanged")
+        self.assertIsNone(sample(21)[1])
+        status,event=sample(22,count=1)
+        self.assertEqual(status,{"state":"observing","unchanged_seconds":0})
+        self.assertEqual(event,"report-changed")
+
+    def test_missing_numeric_report_is_not_zero_or_idle(self):
+        sample=self.fixture()
+        for i,count in enumerate((None,"0",True,-1)):
+            with self.subTest(count=count):
+                status,event=sample(i,count=count)
+                self.assertEqual(status,{"state":"unavailable","unchanged_seconds":None})
+                self.assertEqual(event,"report-unavailable" if i==0 else None)
+
+    def test_without_fresh_samples_no_absence_of_progress_is_inferred(self):
+        sample=self.fixture()
+        sample(0)
+        self.assertEqual(sample(60)[0],{"state":"observing","unchanged_seconds":0})
+
+    def test_phase_change_restarts_observation(self):
+        sample=self.fixture()
+        for t in (0,5,10,15,20):
+            sample(t)
+        status,event=sample(21,phase=4)
+        self.assertEqual(status,{"state":"observing","unchanged_seconds":0})
+        self.assertEqual(event,"report-changed")
+
+    def test_inactive_stopping_unknown_and_indeterminate_reset_observation(self):
+        for changes in ({"active":False},{"active":None},{"finished":True},
+                        {"stop_pending":True},{"determinate":False}):
+            with self.subTest(changes=changes):
+                sample=self.fixture()
+                for t in (0,5,10,15,20):sample(t)
+                self.assertEqual(sample(21,**changes)[0]["state"],"not_applicable")
+                self.assertEqual(sample(22)[0],{"state":"observing","unchanged_seconds":0})
+
+
 class ServerStatus(unittest.TestCase):
     def fixture(self,observed,**state):
         engine=SimpleNamespace(crack_state=dict(bssid="fixture",active=False,finished=True,**state),
                                activity_observation=lambda:observed)
         env=isolate("app.py",{"crack_status","wps_observation","sly_private_response"},
             dict(raton_engine=engine,_sly_logged={"bssid":None},sly_history_event=Mock(),
+                 _sly_progress=ProgressObservation(),print=Mock(),
                  log_event=Mock(),jsonify=lambda payload:SimpleNamespace(payload=payload,headers={}),
                  load_whitelist=Mock(side_effect=AssertionError("No secret storage permitted")),
                  save_whitelist=Mock(side_effect=AssertionError("No secret storage permitted"))))
         return env
+    def test_numeric_report_is_not_mutated_and_diagnostic_is_deduplicated(self):
+        env=self.fixture(True,stage_num=3,tested=0,total=100,speed=0)
+        now=[0.0]
+        env["_sly_progress"]=ProgressObservation(clock=lambda:now[0])
+        original=dict(env["raton_engine"].crack_state)
+        for t in (0,5,10,15,20,21):
+            now[0]=t
+            response=env["crack_status"]()
+            self.assertEqual(response.payload["tested"],0)
+            self.assertTrue(response.payload["active"])
+            self.assertFalse(response.payload["finished"])
+        self.assertEqual(response.payload["progress_observation"]["state"],"unchanged")
+        self.assertEqual(env["raton_engine"].crack_state,original)
+        env["print"].assert_called_once_with("Sly progress diagnostic: report-unchanged",flush=True)
+        env["log_event"].assert_not_called()
+        env["save_whitelist"].assert_not_called()
+
+    def test_indeterminate_and_timed_views_do_not_warn_on_numeric_counter(self):
+        for flag in ("streaming","time_gauge"):
+            with self.subTest(flag=flag):
+                env=self.fixture(True,stage_num=3,tested=0,**{flag:True})
+                response=env["crack_status"]()
+                self.assertEqual(response.payload["progress_observation"]["state"],"not_applicable")
+                env["print"].assert_not_called()
+
     def test_worker_alive_suppresses_finished(self):
         env=self.fixture(True,stopped=True)
         response=env["crack_status"]()

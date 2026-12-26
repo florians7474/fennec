@@ -86,6 +86,7 @@
 
     <div id="status" class="notice" role="status">Waiting for status…</div>
     <div id="status-age">No current status received.</div>
+    <div id="progressnotice" class="notice" role="status" hidden></div>
     <div id="stopnotice" class="notice" role="alert"></div>
     <div id="live">
       <div class="log" id="log"></div>
@@ -126,6 +127,8 @@
     function unknown(){
       el('status').textContent='Status unknown — last reading is not current.';
       el('status-age').textContent='No current status received.';
+      el('progressnotice').hidden=true;
+      el('progressnotice').textContent='';
       el('snum').textContent='—'; el('stot').textContent='—';
       el('sname').textContent='Unknown'; el('tested').textContent='—'; el('speed').textContent='—';
       el('bar').style.width='0%'; document.querySelector('.bar').classList.remove('streaming');
@@ -146,6 +149,20 @@
       finally{stopping=false;el('stopbtn').disabled=false;el('stopbtn').textContent='Stop';tick();}
     }
     function fmt(n){ return Number.isFinite(n)?n.toLocaleString('en-US'):'—'; }
+    function showProgress(e){
+      const notice = el('progressnotice');
+      notice.textContent='';
+      notice.hidden=true;
+      if(e.active!==true || e.finished!==false || e.stop_pending || e.time_gauge || e.streaming)return;
+      const progress=e.progress_observation;
+      if(progress && progress.state==='unchanged' && Number.isInteger(progress.unchanged_seconds)
+         && progress.unchanged_seconds>=0){
+        notice.textContent='No change in reported progress for '+fmt(progress.unchanged_seconds)+' s. Activity is still observed.';
+      }else if(progress && progress.state==='unavailable'){
+        notice.textContent='Progress data unavailable. Activity is still observed.';
+      }
+      notice.hidden=!notice.textContent;
+    }
     async function tick(){
       if(poll || stopping || terminal || document.hidden)return;
       const current=epoch; const req=bounded('/cracking/state',5000); poll=req;
@@ -157,10 +174,11 @@
         el('status-age').textContent='Last status received: '+new Date().toLocaleTimeString();
         el('status').textContent=e.stop_pending?'Stop unconfirmed — activity still observed.':
           e.active?'Activity observed':e.finished?'Activity ended':'Inactive — result unconfirmed';
+        showProgress(e);
         if(e.active || !e.finished){
           el('snum').textContent=e.stage_num||1; el('stot').textContent=e.stage_total||1;
           el('sname').textContent=e.stage||'—';
-          el('tested').textContent=fmt(e.tested||0)+' keys';
+          el('tested').textContent=Number.isInteger(e.tested)&&e.tested>=0?fmt(e.tested)+' keys':'—';
           el('speed').textContent=(e.speed||0)+' k/s';
           el('cand').textContent=e.candidate||'…';
         var barEl = document.querySelector('.bar');

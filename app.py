@@ -28,6 +28,7 @@ except Exception:
 from flask import Flask, render_template, redirect, url_for, abort, request, jsonify, send_file, send_from_directory, Response, session, g, has_request_context
 from activity_safety import TransitionLock, local_states, refusal, owner_for_unit, read_unit_states
 from activity_history import summarize_sessions
+from progress_observation import ProgressObservation
 import sentry_store
 import power_store
 import allowed_store
@@ -707,6 +708,7 @@ def refresh_crashed():
 
 # Deduplication state so polled routes log a change once, not on every poll.
 _sly_logged = {"bssid": None}
+_sly_progress = ProgressObservation()
 _sly_history_lock = _threading.Lock()
 _sly_history_kind = None
 _sly_history_uncertain = False
@@ -2220,6 +2222,17 @@ def crack_status():
     snapshot["active"] = observed
     snapshot["finished"] = observed is False and bool(e.get("finished") or e.get("stopped"))
     snapshot["stop_pending"] = bool(e.get("stopped") and observed is not False)
+    # Presentation only: an active process is not proof of progress. Timed
+    # and indeterminate views already use a different display contract.
+    progress, diagnostic = _sly_progress.observe(
+        active=observed, finished=snapshot["finished"], stop_pending=snapshot["stop_pending"],
+        determinate=not (snapshot.get("time_gauge") or snapshot.get("streaming")),
+        phase=snapshot.get("stage_num"), count=snapshot.get("tested"),
+    )
+    snapshot["progress_observation"] = progress
+    if diagnostic:
+        # Fixed, deduplicated categories only; no target, candidate or result.
+        print("Sly progress diagnostic: " + diagnostic, flush=True)
     # A recorded stop or an incomplete result is never a robustness verdict.
     if observed is False:
         sly_history_event("local", "end")
