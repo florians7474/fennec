@@ -248,6 +248,32 @@ def a_un_handshake(pcap, bssid=None):
     return ok
 
 
+def _as_classic_pcap(pcap):
+    """aircrack-ng only reads classic pcap/cap files. Modern bettercap captures
+    are pcapng, which aircrack reads as 0 packets (no network, no key tested)
+    even though the handshake is present. Rewrite the capture to classic pcap in
+    RAM so the local stages can read it. On any failure keep the original path,
+    so a capture that is already classic pcap still works."""
+    out = "/dev/shm/raton_capture.pcap"
+    for cmd in (["editcap", "-F", "pcap", pcap, out],
+                ["tshark", "-F", "pcap", "-r", pcap, "-w", out]):
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=60, stdin=subprocess.DEVNULL)
+        except Exception:
+            continue
+        try:
+            if r.returncode == 0 and os.path.getsize(out) > 0:
+                return out
+        except OSError:
+            pass
+    return pcap
+
+
 VERDICTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "raton_verdicts.json")
 
@@ -291,6 +317,11 @@ def _run(pcap, bssid, network, wordlist):
             crack_state["no_handshake"] = True
             crack_state["message"] = "No handshake"
         return
+
+    # aircrack-ng cannot read pcapng (what bettercap now writes); convert once to
+    # classic pcap so every local stage reads the handshake. hcxpcapngtool, used
+    # above and for the GPU export, reads pcapng natively and is left untouched.
+    pcap = _as_classic_pcap(pcap)
 
     # The filename can lose characters; use the real ESSID from the capture so the
     # factory-key and ESSID stages match (e.g. "Bbox-..." instead of "Bbox...").
