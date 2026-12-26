@@ -349,9 +349,13 @@ def main():
             "deauth": deauth_total, "recent": items[:40],
         }
         try:
-            with open(STATS, "w", encoding="utf-8") as f:
+            # Write atomically so a reader never sees a half-written file (which
+            # would read as corrupt and flash "Statistics unavailable").
+            tmp = STATS + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(out, f)
-            os.chmod(STATS, 0o644)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, STATS)
         except OSError:
             pass
 
