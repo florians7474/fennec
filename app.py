@@ -2168,10 +2168,13 @@ def wps_stop():
 
 @app.route("/cracking/stop")
 def crack_stop():
-    if raton_engine.stop() is True:
-        _activity_transition.confirm_stop("cracking", _activity_states())
+    if raton_engine.stop(wait_timeout=2.0) is True:
+        states = _activity_states()
+        _activity_transition.confirm_stop("cracking", states)
         sly_history_event("local", "end")
-        return jsonify({"ok": True})
+        # A local stop acknowledgement is not proof that every associated
+        # service is idle. Preserve the existing owner-wide guard.
+        return jsonify({"ok": True, "owner_idle": states.get("cracking") == "idle"})
     sly_history_event("local", "uncertain")
     return jsonify({"ok": False}), 503
 

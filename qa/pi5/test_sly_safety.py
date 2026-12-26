@@ -56,6 +56,76 @@ class Observation(unittest.TestCase):
         env,state=self.fixture()
         self.assertIs(env["stop"](),True);self.assertTrue(state["finished"])
 
+    def delayed_fixture(self, delay, *, unknown=False):
+        now=[0.0]
+        clock=SimpleNamespace(monotonic=lambda:now[0], sleep=lambda duration:now.__setitem__(0,now[0]+duration))
+        worker=SimpleNamespace(is_alive=lambda:now[0]<delay)
+        proc=Mock()
+        proc.poll.side_effect=lambda:None if now[0]<delay else 0
+        env,state=self.fixture(flag=True,worker=worker,proc=proc)
+        env['time']=clock
+        if unknown:
+            env['activity_observation']=Mock(return_value=None)
+        return env,state,proc,now
+    def test_explicit_stop_waits_for_observed_exit(self):
+        env,state,proc,now=self.delayed_fixture(0.25)
+        self.assertIs(env['stop'](wait_timeout=2.0),True)
+        self.assertTrue(state['finished'])
+        self.assertGreaterEqual(now[0],0.25)
+        proc.terminate.assert_called_once()
+    def test_explicit_stop_does_not_confirm_live_worker_at_deadline(self):
+        env,state,proc,now=self.delayed_fixture(10)
+        self.assertIs(env['stop'](wait_timeout=20.0),False)
+        self.assertFalse(state['finished'])
+        self.assertAlmostEqual(now[0],2.0)
+        proc.terminate.assert_called_once()
+    def test_explicit_stop_unknown_at_deadline_is_not_idle(self):
+        env,state,proc,now=self.delayed_fixture(0.1,unknown=True)
+        self.assertIs(env['stop'](wait_timeout=2.0),False)
+        self.assertFalse(state['finished'])
+        self.assertAlmostEqual(now[0],2.0)
+        proc.terminate.assert_called_once()
+    def test_existing_default_remains_immediate(self):
+        env,state,proc,now=self.delayed_fixture(0.25)
+        self.assertIs(env['stop'](),False)
+        self.assertFalse(state['finished'])
+        self.assertEqual(now[0],0.0)
+        proc.terminate.assert_called_once()
+
+class StopRoute(unittest.TestCase):
+    def fixture(self,acknowledged,owner_state):
+        engine=SimpleNamespace(stop=Mock(return_value=acknowledged))
+        spec=importlib.util.spec_from_file_location('activity_safety',ROOT/'activity_safety.py')
+        safety=importlib.util.module_from_spec(spec);spec.loader.exec_module(safety)
+        gate=safety.TransitionLock()
+        states=dict.fromkeys(safety.OWNER_UNITS,safety.IDLE)
+        gate.check('cracking',states)
+        self.assertTrue(gate.is_pending('cracking'))
+        states['cracking']=owner_state
+        env=isolate('app.py',{'crack_stop'},dict(raton_engine=engine,
+            _activity_transition=gate,_activity_states=Mock(return_value=states),
+            sly_history_event=Mock(),jsonify=lambda payload:payload))
+        return env,gate,engine
+    def test_confirmed_stop_only_clears_observed_idle_owner(self):
+        env,gate,engine=self.fixture(True,'idle')
+        self.assertEqual(env['crack_stop'](),{'ok':True,'owner_idle':True})
+        engine.stop.assert_called_once_with(wait_timeout=2.0)
+        self.assertFalse(gate.is_pending('cracking'))
+        env['sly_history_event'].assert_called_once_with('local','end')
+    def test_local_stop_does_not_claim_busy_or_unknown_owner_idle(self):
+        for state in ('busy','unknown'):
+            with self.subTest(state=state):
+                env,gate,engine=self.fixture(True,state)
+                self.assertEqual(env['crack_stop'](),{'ok':True,'owner_idle':False})
+                self.assertTrue(gate.is_pending('cracking'))
+                env['sly_history_event'].assert_called_once_with('local','end')
+    def test_unconfirmed_stop_does_not_clear_guard_even_if_unrelated_idle(self):
+        env,gate,engine=self.fixture(False,'idle')
+        self.assertEqual(env['crack_stop'](),({'ok':False},503))
+        self.assertTrue(gate.is_pending('cracking'))
+        env['_activity_states'].assert_not_called()
+        env['sly_history_event'].assert_called_once_with('local','uncertain')
+
 class ServerStatus(unittest.TestCase):
     def fixture(self,observed,**state):
         engine=SimpleNamespace(crack_state=dict(bssid="fixture",active=False,finished=True,**state),

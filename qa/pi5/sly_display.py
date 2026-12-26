@@ -4,16 +4,19 @@ import unittest
 from scoutchi_display import DisplayBase, ROOT, JINJA
 
 MOCK = """(() => {
- window.mockMode='ok';window.mockRequests=[];window.mockPending=[];window.mockDeadlines=new Map();
+ window.mockMode='ok';window.mockStop='error';window.mockRequests=[];window.mockPending=[];window.mockDeadlines=new Map();
  window.mockState=()=>({active:true,finished:false,stage_num:1,stage_total:1,stage:'Demo status',tested:1,total:2,speed:0,candidate:'Private fixture',log:[]});
  let next=100000;const realSet=setTimeout.bind(window),realClear=clearTimeout.bind(window);
  window.setInterval=()=>0;
- window.setTimeout=(fn,ms,...a)=>{if(![5000,8000,35000].includes(ms))return realSet(fn,ms,...a);const id=++next;mockDeadlines.set(id,fn);return id;};
+ window.setTimeout=(fn,ms,...a)=>{if(![5000,8000,12000,35000].includes(ms))return realSet(fn,ms,...a);const id=++next;mockDeadlines.set(id,fn);return id;};
  window.clearTimeout=id=>{if(id>100000)mockDeadlines.delete(id);else realClear(id);};
  window.expireMock=()=>{for(const fn of [...mockDeadlines.values()])fn();};
  window.fetch=async (url,options={})=>{
    mockRequests.push(String(url));
-   if(String(url)==='/cracking/stop')return new Response(JSON.stringify({ok:true}),{status:503});
+   if(String(url)==='/cracking/stop'){
+     if(mockStop==='ack'||mockStop==='owner-unknown')return new Response(JSON.stringify({ok:true,owner_idle:mockStop==='ack'}));
+     return new Response(JSON.stringify({ok:false}),{status:503});
+   }
    if(mockMode==='waiting')return new Promise(resolve=>mockPending.push(resolve));
    if(mockMode==='offline')throw Error('Synthetic unavailable');
    if(String(url).startsWith('/cracking/export/'))return new Response(JSON.stringify({ok:true}),{status:503});
@@ -107,6 +110,29 @@ class SlyDisplay(DisplayBase):
         self.p.wait_for_function("document.getElementById('stopnotice').textContent.includes('Stop unconfirmed')")
         self.assertTrue(self.p.locator('#stopbtn').is_enabled())
         self.assertEqual(self.p.locator('#stopbtn').inner_text(),'Stop')
+    def test_stop_confirmation_requires_fresh_idle_status(self):
+        self.open();self.p.evaluate("mockStop='ack'")
+        self.p.locator('#stopbtn').click()
+        self.p.wait_for_function("document.getElementById('stopnotice').textContent.includes('Stop acknowledged') && poll===null")
+        self.assertFalse(self.p.locator('#final').is_visible())
+        self.assertEqual(self.p.evaluate("mockRequests.filter(x=>x==='/cracking/state').length"),2)
+        self.refresh('stopped')
+        self.p.wait_for_function("document.getElementById('verdict').textContent==='Test stopped'")
+    def test_local_ack_does_not_claim_owner_idle(self):
+        self.open();self.p.evaluate("mockStop='owner-unknown'")
+        self.p.locator('#stopbtn').click()
+        self.p.wait_for_function("document.getElementById('stopnotice').textContent.includes('overall activity state not confirmed')")
+        self.assertFalse(self.p.locator('#final').is_visible())
+    def test_stop_refresh_replaces_cancelled_pending_read(self):
+        self.open();self.refresh('waiting')
+        self.p.wait_for_function('mockPending.length===1')
+        self.p.evaluate("mockMode='ok';mockStop='ack'")
+        self.p.locator('#stopbtn').click()
+        self.p.wait_for_function("mockRequests.filter(x=>x==='/cracking/state').length===3 && poll===null")
+        self.p.evaluate("mockPending[0](new Response(JSON.stringify({active:false,finished:true,stopped:true,log:[]})))")
+        self.p.wait_for_timeout(80)
+        self.assertFalse(self.p.locator('#final').is_visible())
+        self.assertEqual(self.p.locator('#status').inner_text(),'Activity observed')
     def test_incomplete_terminal_neutral(self):
         self.open();self.refresh('terminal')
         self.p.wait_for_function("document.getElementById('verdict').textContent==='Inconclusive'")

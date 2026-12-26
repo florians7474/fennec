@@ -541,7 +541,7 @@ def activity_observation():
         return None
 
 
-def stop():
+def stop(*, wait_timeout=0.0):
     global _proc
     try:
         if _proc and _proc.poll() is None:
@@ -551,6 +551,17 @@ def stop():
     crack_state["active"] = False
     crack_state["stopped"] = True
     confirmed = activity_observation() is False
+    # An explicit Stop request may allow a short, bounded grace period for
+    # the tracked process and worker to exit. No second signal or restart.
+    # Other callers keep the existing immediate observation by default.
+    if not confirmed and wait_timeout > 0:
+        deadline = time.monotonic() + min(wait_timeout, 2.0)
+        while not confirmed:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.05, remaining))
+            confirmed = activity_observation() is False
     crack_state["finished"] = confirmed
     crack_state["message"] = "Stopped" if confirmed else "Stop unconfirmed"
     return confirmed
