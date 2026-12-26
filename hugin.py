@@ -20,10 +20,11 @@ FIXED_COLS = ["MAC Address", "IPs", "Hostnames", "Alive", "Ports"]
 
 
 class CsvRead(list):
-    """List-compatible records with an explicit read-availability flag."""
-    def __init__(self, rows=(), *, available):
+    """List-compatible records with explicit availability and ambiguity flags."""
+    def __init__(self, rows=(), *, available, ambiguous=False):
         super().__init__(rows)
         self.available = available
+        self.ambiguous = ambiguous
 
 
 class StatsRead(dict):
@@ -78,6 +79,8 @@ def read_machines():
             "ip": (row.get("IPs") or "").strip(),
             "hostname": (row.get("Hostnames") or "").strip(),
             "alive": (row.get("Alive") or "").strip() == "1",
+            "alive_label": {"1": "alive", "0": "offline"}.get(
+                (row.get("Alive") or "").strip(), "unknown"),
             "ports": ports,
             "nb_ports": len(ports),
             "actions": actions,
@@ -115,14 +118,16 @@ def _humanize(name):
 
 
 def _action_status(value):
-    """('success'|'failed'|'done', 'YYYY-MM-DD HH:MM') from a netkb action cell."""
+    """('success'|'failed'|'done'|'unknown', 'YYYY-MM-DD HH:MM') from a netkb action cell."""
     low = value.lower()
     if low.startswith("success"):
         state = "success"
     elif low.startswith("fail"):
         state = "failed"
-    else:
+    elif low == "done":
         state = "done"
+    else:
+        state = "unknown"
     when = ""
     m = re.search(r"(\d{8})_(\d{6})", value)
     if m:
@@ -205,15 +210,25 @@ def list_files():
     """
     base = OUTPUT_DIR
     groups = {}
-    for root, _dirs, files in os.walk(base):
+    result = CsvRead(available=True)
+
+    def unavailable(_error):
+        result.available = False
+
+    for root, _dirs, files in os.walk(base, onerror=unavailable):
         for name in files:
             full = os.path.join(root, name)
             rel = os.path.relpath(full, base)
             cat_dir = rel.split(os.sep)[0]
             label = FILE_CATEGORIES.get(cat_dir, cat_dir)
+            target = safe_output_path(rel)
+            if target is None:
+                result.available = False
+                continue
             try:
-                st = os.stat(full)
+                st = os.stat(target)
             except OSError:
+                result.available = False
                 continue
             groups.setdefault(label, []).append({
                 "rel": rel,
@@ -233,7 +248,8 @@ def list_files():
     for label, files in groups.items():
         if label not in seen:
             ordered.append((label, files))
-    return ordered
+    result.extend(ordered)
+    return result
 
 
 def safe_output_path(rel):
@@ -266,12 +282,20 @@ VULN_SUMMARY = os.path.join(OUTPUT_DIR, "vulnerabilities", "vulnerability_summar
 
 def machine_vulns(ip, mac):
     """Vulnerabilities for a device, from vulnerability_summary.csv.
-    Each: {port, vulns:[...]}. Empty when Bjorn found none."""
-    out = []
-    for r in _read_csv(VULN_SUMMARY):
+    Each: {port, vulns:[...]}. An empty result is not proof of absence."""
+    rows = _read_csv(VULN_SUMMARY)
+    out = CsvRead(available=getattr(rows, "available", False))
+    for r in rows:
         r_ip = (r.get("IP") or "").strip()
         r_mac = (r.get("MAC Address") or "").strip()
         if r_ip != ip and (not mac or r_mac != mac):
+            continue
+        # Do not attribute a record with explicitly contradictory identifiers.
+        # The source file is not modified and the existing match is not broadened.
+        if (not ((ip and r_ip == ip) or (mac and r_mac == mac))
+                or (ip and r_ip and r_ip != ip)
+                or (mac and r_mac and r_mac != mac)):
+            out.ambiguous = True
             continue
         raw = (r.get("Vulnerabilities") or "").strip()
         vulns = [v.strip() for v in raw.split(";") if v.strip()]
@@ -288,8 +312,12 @@ def machine_files(ip, mac):
     base = OUTPUT_DIR
     mac_nc = (mac or "").replace(":", "").lower()
     ip_re = re.compile(r"(?<![0-9.])" + re.escape(ip) + r"(?![0-9])") if ip else None
-    out = []
-    for root, _dirs, files in os.walk(base):
+    out = CsvRead(available=True)
+
+    def unavailable(_error):
+        out.available = False
+
+    for root, _dirs, files in os.walk(base, onerror=unavailable):
         for name in files:
             rel = os.path.relpath(os.path.join(root, name), base)
             if ip_re and ip_re.search(rel):
@@ -298,9 +326,14 @@ def machine_files(ip, mac):
                 pass
             else:
                 continue
+            target = safe_output_path(rel)
+            if target is None:
+                out.available = False
+                continue
             try:
-                st = os.stat(os.path.join(root, name))
+                st = os.stat(target)
             except OSError:
+                out.available = False
                 continue
             cat_dir = rel.split(os.sep)[0]
             out.append({

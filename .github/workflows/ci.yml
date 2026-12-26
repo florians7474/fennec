@@ -55,6 +55,9 @@ jobs:
       - name: Verify Bjorn and Hugin defensive integration (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_bjorn_hugin_integration.py
 
+      - name: Verify Hugin defensive reporting and local persistence (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_hugin_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

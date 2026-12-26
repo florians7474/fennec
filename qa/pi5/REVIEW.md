@@ -364,3 +364,40 @@ the new tests.
 
 Local regression evidence: 254/254 earlier checks plus 13/13 isolated
 defensive checks and 10/10 offline browser checks (277/277).
+
+## Hugin: thirteen selected defensive findings
+
+Scope: existing v1.4 stability branch only; excludes the user's diagnostic
+password display, external Bjorn, its readiness and file permissions,
+remote lifecycle and all operational execution, connection and transfer logic.
+
+| Finding | Defensive correction / evidence |
+|---|---|
+| Report attributed to contradictory or absent identity | Exclude ambiguous existing matches; source report unchanged. |
+| Unavailable report looks empty | Availability flag and unavailable message. |
+| Incomplete report implies negative finding | Neutral "No finding recorded for this entry". |
+| Corrupt history overwritten | Refuse overwrite on malformed or unreadable history; atomic local replacement on existing valid writes. |
+| Configuration protection error suppressed | Private temporary file protected before the write; replace only after a successful write, propagate errors. |
+| Unknown device state looks offline | Separate display label, preserve underlying boolean and existing sorting. |
+| Unknown action status looks completed | Neutral unknown label except existing explicit completion/success/failure states. |
+| Unavailable output directory looks empty | List availability flag; preserve partial visible rows. |
+| Listed file rejected by existing confinement | Apply same path check before listing; no broader read access. |
+| Failed text preview looks unsupported | Separate failure message; existing retrieval unchanged. |
+| Unavailable history looks empty | Distinguish missing, valid empty, and unavailable history. |
+| Malformed history produces phantom rows | Validate list and required record shape; keep original file. |
+| Passive views fixed to 480x320; small Back control | Responsive passive views and 44x44 minimum Back target. |
+
+Existing files, storage schema, 100-entry limit and diagnostic password
+display are unchanged in normal operation. When the history cannot be
+read or validated, it is not appended to until its existing contents can
+be read correctly. File listing checks confinement, not real filesystem
+permissions or remote access. No change to report/download access policy,
+operational correlation algorithms, or connection/run/session handlers.
+Cache behavior was only a static observation in the review and is not
+changed by this selected correction set. No actual Pi, external application,
+network or real records are used by the new checks; physical validation
+remains outstanding.
+
+Local regression matrix: 277 earlier checks, 21 new isolated checks and
+14 new offline browser checks. The browser checks cover 480x320, 640x480
+and 1280x720. See current CI for the commit's CI result.

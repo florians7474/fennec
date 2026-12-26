@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=480, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hugin</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     html,body {
-      width:480px; height:320px; overflow:hidden;
+      width:100%; height:100%; overflow:hidden;
       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
       background:#0d1117; color:#e6edf3; display:flex; flex-direction:column;
     }
@@ -15,7 +15,9 @@
       height:48px; flex:0 0 auto; display:flex; align-items:center; gap:10px; padding:0 12px;
       background:#161b22; border-bottom:1px solid #30363d;
     }
-    .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1; padding:2px 8px; }
+    .back { color:#e6edf3; text-decoration:none; font-size:24px; line-height:1;
+            min-width:44px; min-height:44px; flex:0 0 auto; display:grid; place-items:center; }
+    .back:focus-visible { outline:2px solid #8b7fd4; outline-offset:-2px; }
     .tete { width:28px; height:28px; }
     .title { font-size:16px; font-weight:600; flex:1; }
     .filesbtn { border:1px solid #8b7fd4; color:#b9a7f5; background:none; border-radius:8px;
@@ -33,6 +35,7 @@
     .line:active { border-color:#8b7fd4; }
     .chev { color:#6e7681; font-size:18px; flex:0 0 auto; }
     .dot { width:9px; height:9px; border-radius:50%; flex:0 0 auto; background:#6e7681; }
+    .dot.unknown { background:transparent; border:1px dashed #8b949e; }
     .dot.up { background:#2ea043; box-shadow:0 0 6px #2ea043; }
     .info { flex:1; min-width:0; }
     .rnom { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -61,7 +64,7 @@
 </head>
 <body>
   <div class="topbar">
-    <a class="back" href="/">&larr;</a>
+    <a class="back" aria-label="Back" href="/">&larr;</a>
     <img class="tete" src="/static/hugin.png" alt="">
 
     <div class="title">Hugin</div>
@@ -92,7 +95,7 @@
     {% elif machines %}
       {% for m in machines %}
       <a class="line" href="/hugin/machine/{{ m.mac }}">
-        <span class="dot {{ 'up' if m.alive }}"></span>
+        <span class="dot {{ 'up' if m.alive else ('unknown' if m.alive_label == 'unknown' else '') }}" title="{{ m.alive_label }}" aria-label="Device state: {{ m.alive_label }}"></span>
         <div class="info">
           <div class="rnom">{{ m.hostname or m.ip or m.mac }}</div>
           <div class="rbssid">{{ m.ip }}{% if m.mac %} · {{ m.mac }}{% endif %}</div>

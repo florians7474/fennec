@@ -158,3 +158,19 @@ counters versus zero. All new checks use inert service mocks and neutral
 local data fixtures. The existing external Bjorn application, its installer
 adaptations, and operational modules are untouched. The core suite is wired
 into CI. Use the existing Chromium/Jinja settings for the browser checks.
+
+## Hugin defensive reporting and local persistence (same v1.4 branch)
+
+    FENNEC_ROOT=. python3 -B qa/pi5/test_hugin_safety.py
+    FENNEC_ROOT=. python3 -B qa/pi5/hugin_display.py
+
+The 21 isolated backend checks and 14 offline browser checks cover report
+attribution, absence versus unavailable evidence, unknown labels, local file
+listing consistency with the existing confinement check, preview errors,
+malformed activity history, private local JSON writes and passive navigation.
+The current 100-entry history bound is unchanged. Corrupt or unreadable
+history is preserved rather than silently replaced. The user's diagnostic
+password display is intentionally unchanged. The backend tests are wired into
+CI. Browser fixtures use the existing Chromium/Jinja settings, synthetic
+records and intercepted requests; no operational engine or external service
+is exercised.

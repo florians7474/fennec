@@ -33,14 +33,32 @@ def load_config():
         return {}
 
 
+def _write_private_json(path, data):
+    """Replace local JSON only after a private temporary file is fully written."""
+    import tempfile
+
+    fd, pending = tempfile.mkstemp(prefix=".hugin-", dir=os.path.dirname(path) or ".")
+    try:
+        # Set permissions before writing any private data. Never suppress errors.
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = None
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(pending, path)
+    finally:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(pending)
+        except FileNotFoundError:
+            pass
+
+
 def save_config(host, port, password):
     data = {"host": host, "port": int(port), "password": password}
-    with open(CONFIG, "w", encoding="utf-8") as f:
-        json.dump(data, f)
-    try:
-        os.chmod(CONFIG, 0o600)
-    except OSError:
-        pass
+    _write_private_json(CONFIG, data)
     return data
 
 
@@ -295,19 +313,44 @@ def session_run(sid, cmd, wait=2.0):
     return {"ok": True, "output": data}
 
 
+class RunRead(list):
+    """Existing history rows, with absent/unreadable states kept distinct."""
+    def __init__(self, rows=(), *, available, missing=False):
+        super().__init__(rows)
+        self.available = available
+        self.missing = missing
+
+
 def read_runs():
     try:
         with open(RUNS, encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, OSError, ValueError):
-        return []
+            rows = json.load(f)
+    except FileNotFoundError:
+        # A dangling symlink is not a new history file.
+        return RunRead(available=False, missing=not os.path.lexists(RUNS))
+    except (OSError, ValueError):
+        return RunRead(available=False)
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or
+        any(not isinstance(row.get(key), str) or not row[key].strip()
+            for key in ("module", "ts", "ip"))
+        for row in rows
+    ):
+        return RunRead(available=False)
+    return RunRead(rows, available=True)
 
 
 def log_run(entry):
+    import logging
+
     runs = read_runs()
+    if not runs.available and not runs.missing:
+        logging.warning("Hugin: existing activity history unavailable; not overwritten")
+        return False
     runs.insert(0, entry)
     try:
-        with open(RUNS, "w", encoding="utf-8") as f:
-            json.dump(runs[:100], f)
-    except OSError:
-        pass
+        _write_private_json(RUNS, runs[:100])
+        return True
+    except (OSError, ValueError, TypeError):
+        logging.warning("Hugin: activity history write not confirmed")
+        return False

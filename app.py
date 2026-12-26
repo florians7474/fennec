@@ -2403,11 +2403,13 @@ def hugin_file():
         return send_file(path, as_attachment=True,
                          download_name=os.path.basename(path))
     name = os.path.basename(path)
-    content, truncated = (hugin.read_text(path) if hugin.is_text(name)
+    text_format = hugin.is_text(name)
+    content, truncated = (hugin.read_text(path) if text_format
                           else (None, False))
     return render_template("hugin_file.html", name=name,
                            rel=request.args.get("path", ""),
-                           content=content, truncated=truncated)
+                           content=content, truncated=truncated,
+                           preview_unavailable=text_format and content is None)
 
 @app.route("/vigie")
 def vigie():
