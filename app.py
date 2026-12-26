@@ -29,6 +29,7 @@ from flask import Flask, render_template, redirect, url_for, abort, request, jso
 from activity_safety import TransitionLock, local_states, refusal, owner_for_unit, read_unit_states
 from activity_history import summarize_sessions
 import sentry_store
+import power_store
 import secrets
 
 app = Flask(__name__)
@@ -118,74 +119,104 @@ def save_scan(networks):
 # ---------- Device settings (per-Pi state, not in the repo) ----------
 
 SETTINGS_FILE = os.path.join(BASE, "settings.json")
+_settings_lock = threading.RLock()
+
 
 def load_settings():
-    data = _load(SETTINGS_FILE)
-    return data if isinstance(data, dict) else {}
+    with _settings_lock:
+        return power_store.read(SETTINGS_FILE, {}, dict)
+
 
 def save_settings(data):
-    _save(SETTINGS_FILE, data)
+    with _settings_lock:
+        # Refuse to replace an unreadable existing file.
+        power_store.read(SETTINGS_FILE, {}, dict)
+        power_store.write(SETTINGS_FILE, data)
 
 # ---------- Remote-access PIN (the touchscreen on localhost is always exempt) ----------
 import hashlib, hmac, secrets
 
-# A fresh session key is generated on every start, so each Fennec reboot (or
-# service restart) invalidates all existing web sessions: a remote browser is
-# always asked for the PIN again after a power cycle. The local touchscreen is
-# exempt from the PIN, so this never affects the kiosk.
+# Restart invalidates old web sessions. A successful PIN change or removal
+# revokes the existing sessions without changing the persistent PIN format.
 app.secret_key = secrets.token_hex(32)
+_pin_generation = secrets.token_hex(32)
+_pin_fails = {"n": 0, "until": 0.0}
+
+
+def _pin_fields(s):
+    salt, hashed = s.get("pin_salt"), s.get("pin_hash")
+    if "pin_salt" not in s and "pin_hash" not in s:
+        return None, None
+    if (not isinstance(salt, str) or not re.fullmatch(r"[0-9a-f]{32}", salt) or
+            not isinstance(hashed, str) or not re.fullmatch(r"[0-9a-f]{64}", hashed)):
+        raise power_store.Unavailable("PIN settings unavailable")
+    return salt, hashed
+
 
 def pin_is_set():
-    return bool(load_settings().get("pin_hash"))
+    return _pin_fields(load_settings())[1] is not None
+
 
 def set_pin(pin):
-    salt = secrets.token_hex(16)
-    h = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 200_000).hex()
-    s = load_settings()
-    s["pin_salt"] = salt
-    s["pin_hash"] = h
-    save_settings(s)
+    global _pin_generation
+    with _settings_lock:
+        s = load_settings()
+        _pin_fields(s)
+        salt = secrets.token_hex(16)
+        h = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 200_000).hex()
+        s["pin_salt"] = salt
+        s["pin_hash"] = h
+        # Revoke first: even if a durable write is unconfirmed, no previous
+        # session may remain trusted while the PIN state is uncertain.
+        _pin_generation = secrets.token_hex(32)
+        save_settings(s)
+        _pin_fails.update(n=0, until=0.0)
+
 
 def check_pin(pin):
-    s = load_settings()
-    salt, h = s.get("pin_salt"), s.get("pin_hash")
-    if not salt or not h:
+    salt, h = _pin_fields(load_settings())
+    if not salt or not h or not isinstance(pin, str):
         return False
     test = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 200_000).hex()
     return hmac.compare_digest(test, h)
 
-def clear_pin():
-    s = load_settings()
-    s.pop("pin_salt", None)
-    s.pop("pin_hash", None)
-    save_settings(s)
 
-_pin_fails = {"n": 0, "until": 0.0}
+def clear_pin():
+    global _pin_generation
+    with _settings_lock:
+        s = load_settings()
+        _pin_fields(s)
+        s.pop("pin_salt", None)
+        s.pop("pin_hash", None)
+        _pin_generation = secrets.token_hex(32)
+        save_settings(s)
+        _pin_fails.update(n=0, until=0.0)
+
 
 def _is_local():
     return request.remote_addr in ("127.0.0.1", "::1")
 
+
 @app.before_request
 def _require_pin():
-    # The kiosk talks to itself on localhost: never ask the touchscreen for a PIN.
-    if request.remote_addr in ("127.0.0.1", "::1"):
+    # Local recovery remains possible even if the settings cannot be read.
+    if _is_local() or request.endpoint == "static":
         return
-    # Always let the static assets load (the locked pages use them).
-    if request.endpoint == "static":
-        return
-    # No PIN configured yet: remote access stays closed until a PIN is set on the
-    # touchscreen. Show the visitor where to set it instead of exposing the UI.
-    if not pin_is_set():
-        if request.method == "GET":
-            return render_template("needs_pin.html"), 403
-        abort(403)
-    # Always let the unlock page and its check load.
-    if request.endpoint == "unlock":
-        return
-    # Already unlocked for this browser session.
-    if session.get("ok"):
-        return
-    # Remote and locked: a page -> PIN screen, anything else -> refused.
+    with _settings_lock:
+        try:
+            configured = pin_is_set()
+        except power_store.Unavailable:
+            return "Device settings unavailable", 503
+        if not configured:
+            if request.method == "GET":
+                return render_template("needs_pin.html"), 403
+            abort(403)
+        if request.endpoint == "unlock":
+            return
+        if session.get("ok") and session.get("pin_generation") == _pin_generation:
+            return
+        session.pop("ok", None)
+        session.pop("pin_generation", None)
     if request.method == "GET":
         return redirect(url_for("unlock"))
     abort(403)
@@ -560,24 +591,31 @@ MODULE_LABEL = {"bjorn": "Bjorn", "mirage": "Mirage",
 _events_lock = _threading.Lock()
 
 def log_event(module, level, message):
-    """Append one event to the journal. level is info, warn or error."""
+    """Append using the existing retention limit. A damaged journal is preserved."""
     entry = {"t": time.time(), "mod": module, "level": level, "msg": str(message)[:200]}
     with _events_lock:
-        data = _load(EVENTS_FILE)
-        events = data if isinstance(data, list) else []
-        events.append(entry)
-        if len(events) > EVENTS_MAX:
-            events = events[-EVENTS_MAX:]
-        _save(EVENTS_FILE, events)
+        try:
+            events = power_store.events(EVENTS_FILE)
+            events.append(entry)
+            if len(events) > EVENTS_MAX:
+                events = events[-EVENTS_MAX:]
+            power_store.write(EVENTS_FILE, events)
+            return True
+        except power_store.Unavailable:
+            # Logging must not make unrelated applications fail or replace data.
+            return False
+
 
 def read_events():
-    data = _load(EVENTS_FILE)
-    events = data if isinstance(data, list) else []
-    return sorted(events, key=lambda e: e.get("t", 0), reverse=True)
+    with _events_lock:
+        return sorted(power_store.events(EVENTS_FILE), key=lambda e: e.get("t", 0), reverse=True)
+
 
 def clear_events():
     with _events_lock:
-        _save(EVENTS_FILE, [])
+        power_store.events(EVENTS_FILE)  # No destructive replacement of unreadable data.
+        power_store.write(EVENTS_FILE, [])
+
 
 def _is_failed(service):
     try:
@@ -2969,12 +3007,18 @@ def scan_clear(source):
 
 @app.route("/rotate/toggle", methods=["POST"])
 def rotate_toggle():
-    # Rotate the Fennec UI by +90° each press (0 -> 90 -> 180 -> 270 -> 0).
-    # Software rotation: instant, no reboot, no touch recalibration.
-    s = load_settings()
-    s["rotation"] = (int(s.get("rotation", 0)) + 90) % 360
-    save_settings(s)
-    return jsonify(rotation=s["rotation"])
+    # Rotate by +90° only after the current settings are verified.
+    with _settings_lock:
+        try:
+            s = load_settings()
+            current = s.get("rotation", 0)
+            if type(current) not in (int, str) or str(current) not in ("0", "90", "180", "270"):
+                raise power_store.Unavailable("Invalid screen rotation")
+            s["rotation"] = (int(current) + 90) % 360
+            save_settings(s)
+        except power_store.Unavailable:
+            return jsonify(ok=False, error="Rotation not confirmed. Check device settings."), 503
+    return jsonify(ok=True, rotation=s["rotation"])
 
 
 # CSS applied to <body> for each orientation. 90° and 270° are portrait:
@@ -3045,41 +3089,65 @@ def apply_screen_rotation(response):
     return response
 
 
+def _settings_input():
+    data = request.get_json(silent=True) if request.is_json else request.form
+    if not hasattr(data, "get"):
+        return None
+    return data
+
+
+def _valid_pin(pin):
+    return isinstance(pin, str) and re.fullmatch(r"[0-9]{6}", pin) is not None
+
+
 @app.route("/unlock", methods=["GET", "POST"])
 def unlock():
     if request.method == "GET":
         return render_template("unlock.html")
-    now = time.time()
-    if now < _pin_fails["until"]:
-        return jsonify(ok=False, wait=int(_pin_fails["until"] - now)), 429
-    data = request.get_json(silent=True) or request.form
-    if check_pin((data.get("pin") or "").strip()):
-        _pin_fails["n"] = 0
-        session["ok"] = True
-        session.permanent = True
-        return jsonify(ok=True)
-    _pin_fails["n"] += 1
-    if _pin_fails["n"] >= 5:
-        _pin_fails["until"] = now + 30
-        _pin_fails["n"] = 0
-    return jsonify(ok=False), 401
+    data = _settings_input()
+    pin = data.get("pin") if data is not None else None
+    with _settings_lock:
+        now = time.time()
+        if now < _pin_fails["until"]:
+            return jsonify(ok=False, wait=max(1, int(_pin_fails["until"] - now))), 429
+        if not _valid_pin(pin):
+            return jsonify(ok=False, error="Enter six digits."), 400
+        try:
+            if check_pin(pin):
+                _pin_fails["n"] = 0
+                session["ok"] = True
+                session["pin_generation"] = _pin_generation
+                session.permanent = True
+                return jsonify(ok=True)
+        except power_store.Unavailable:
+            return jsonify(ok=False, error="Device settings unavailable."), 503
+        _pin_fails["n"] += 1
+        if _pin_fails["n"] >= 5:
+            _pin_fails["until"] = now + 30
+            _pin_fails["n"] = 0
+        return jsonify(ok=False), 401
 
 
 @app.route("/pin/state")
 def pin_state():
-    return jsonify(set=pin_is_set())
+    try:
+        return jsonify(set=pin_is_set())
+    except power_store.Unavailable:
+        return jsonify(ok=False, error="PIN settings unavailable."), 503
 
 
 @app.route("/pin/set", methods=["POST"])
 def pin_set():
-    # The PIN can only be set/changed from the touchscreen, never remotely.
     if not _is_local():
         abort(403)
-    data = request.get_json(silent=True) or request.form
-    pin = (data.get("pin") or "").strip()
-    if not (pin.isdigit() and len(pin) == 6):
-        return jsonify(ok=False, error="Il faut 6 chiffres."), 400
-    set_pin(pin)
+    data = _settings_input()
+    pin = data.get("pin") if data is not None else None
+    if not _valid_pin(pin):
+        return jsonify(ok=False, error="Enter six digits."), 400
+    try:
+        set_pin(pin)
+    except power_store.Unavailable:
+        return jsonify(ok=False, error="PIN update not confirmed."), 503
     return jsonify(ok=True)
 
 
@@ -3087,13 +3155,19 @@ def pin_set():
 def pin_clear():
     if not _is_local():
         abort(403)
-    clear_pin()
+    try:
+        clear_pin()
+    except power_store.Unavailable:
+        return jsonify(ok=False, error="PIN removal not confirmed."), 503
     return jsonify(ok=True)
 
 
 @app.route("/pin")
 def pin_page():
-    return render_template("pin.html", pin_set=pin_is_set(), local=_is_local())
+    try:
+        return render_template("pin.html", pin_set=pin_is_set(), local=_is_local())
+    except power_store.Unavailable:
+        return render_template("pin.html", pin_set=False, local=_is_local(), unavailable=True), 503
 
 
 # ---------- System (SSH) password ----------
@@ -3103,6 +3177,7 @@ _PASSWD_ERRORS = {
     "TOO_SHORT": "The new password must be at least 6 characters.",
     "SAME": "The new password must be different from the current one.",
     "NO_USER": "Could not read the account.",
+    "INVALID": "Password contains unsupported characters or is too long.",
     "ERROR": "Could not change the password.",
 }
 
@@ -3138,10 +3213,13 @@ def settings_password():
 
 @app.route("/settings/password/change", methods=["POST"])
 def settings_password_change():
-    data = request.get_json(silent=True) or request.form
-    current = data.get("current") or ""
-    new = data.get("new") or ""
-    confirm = data.get("confirm") or ""
+    data = _settings_input()
+    if data is None:
+        return jsonify(ok=False, error="Invalid password request."), 400
+    current, new, confirm = (data.get(key) for key in ("current", "new", "confirm"))
+    if any(not isinstance(value, str) or len(value) > 1024 or
+           any(c in value for c in ("\r", "\n", "\0")) for value in (current, new, confirm)):
+        return jsonify(ok=False, error=_PASSWD_ERRORS["INVALID"]), 400
     if new != confirm:
         return jsonify(ok=False, error="The new passwords do not match."), 400
     if len(new) < 6:
@@ -3167,9 +3245,13 @@ MODULE_COLOR = {"bjorn": "#6f9bc8", "mirage": "#f0689b",
 
 @app.route("/journal")
 def journal():
-    refresh_crashed()
     rows = []
-    for e in read_events():
+    try:
+        refresh_crashed()
+        events = read_events()
+    except power_store.Unavailable:
+        return render_template("journal.html", rows=[], unavailable=True), 503
+    for e in events:
         mod = e.get("mod", "fennec")
         rows.append({
             "time": time.strftime("%H:%M", time.localtime(e.get("t", 0))),
@@ -3183,7 +3265,10 @@ def journal():
 
 @app.route("/journal/clear", methods=["POST"])
 def journal_clear():
-    clear_events()
+    try:
+        clear_events()
+    except power_store.Unavailable:
+        return jsonify(ok=False, error="Journal clear not confirmed."), 503
     return jsonify(ok=True)
 
 

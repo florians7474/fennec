@@ -54,7 +54,9 @@
 
   <div class="journal-notice" id="journalNotice" role="status" hidden></div>
 
-  {% if rows %}
+  {% if unavailable|default(false) %}
+  <div class="empty">Journal unavailable. Existing data has not been cleared.</div>
+  {% elif rows %}
   <div class="list">
     {% for r in rows %}
     <div class="row {{ r.level }}">

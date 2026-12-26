@@ -6,25 +6,28 @@
 <title>Fennec — PIN</title>
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; height:100%; background:#0d1117; color:#e6edf3;
+  html,body { margin:0; height:100%; overflow:hidden; background:#0d1117; color:#e6edf3;
     font-family:-apple-system,Segoe UI,Roboto,sans-serif; }
   .wrap { height:100%; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; gap:10px; }
+    justify-content:center; gap:3px; padding:4px 4px; min-height:0; }
   .title { font-size:16px; font-weight:700; }
-  .sub { font-size:12px; color:#8b949e; margin-bottom:4px; }
+  .sub { font-size:12px; color:#8b949e; }
   .dots { display:flex; gap:12px; height:16px; }
   .dot { width:14px; height:14px; border-radius:50%; border:2px solid #30363d; }
   .dot.on { background:#01F994; border-color:#01F994; }
   .msg { font-size:13px; height:16px; color:#8b949e; }
   .msg.ok { color:#01F994; }
-  .pad { display:grid; grid-template-columns:repeat(3,64px); gap:8px; }
-  .key { height:46px; border-radius:12px; background:#161b22; border:1px solid #30363d;
+  .pad { display:grid; grid-template-columns:repeat(3,64px); gap:4px; }
+  .key { height:44px; border-radius:12px; background:#161b22; border:1px solid #30363d;
     color:#e6edf3; font-size:22px; font-weight:600; }
   .key:active { background:#21262d; }
   .key.blank { background:none; border:none; }
-  .link { margin-top:4px; background:none; border:none; color:#8b949e; font-size:13px; }
+  .links { display:flex; gap:8px; }
+  .link { min-width:64px; min-height:44px; padding:4px 8px; background:none; border:none; color:#b3bdc8; font-size:13px; }
+  .msg { max-width:calc(100% - 12px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  button:focus-visible { outline:2px solid #01F994; outline-offset:1px; }
   .link.danger { color:#f85149; }
-  .back { position:fixed; top:8px; left:8px; z-index:10; width:46px; height:40px;
+  .back { position:fixed; top:8px; left:8px; z-index:10; width:46px; height:44px;
     background:#161b22; border:1px solid #30363d; border-radius:10px;
     color:#e6edf3; font-size:22px; line-height:1; }
   .back:active { background:#21262d; }
@@ -33,7 +36,11 @@
 <body>
   <button class="back" onclick="location.href='/'" aria-label="Back">&#8592;</button>
   <div class="wrap">
-  {% if not local %}
+  {% if unavailable|default(false) %}
+    <div class="title">PIN settings unavailable</div>
+    <div class="sub">Existing settings have not been replaced.</div>
+    <button class="link" onclick="location.href='/'">Back</button>
+  {% elif not local %}
     <div class="title">PIN setup is on the device only</div>
     <div class="sub">The PIN can only be set or changed from Fennec's touchscreen, never over the network.</div>
     <button class="link" onclick="location.href='/'">Back</button>
@@ -43,11 +50,13 @@
     <div class="dots" id="dots"></div>
     <div class="msg" id="msg"></div>
     <div class="pad" id="pad"></div>
-    {% if pin_set %}<button class="link danger" onclick="removePin()">Remove PIN</button>{% endif %}
+    <div class="links">
+    {% if pin_set %}<button class="link danger" id="removePin" onclick="removePin()">Remove PIN</button>{% endif %}
     <button class="link" onclick="location.href='/'">Cancel</button>
+    </div>
   {% endif %}
   </div>
-{% if local %}
+{% if local and not (unavailable|default(false)) %}
 <script>
   var pin = "", busy = false;
   var dots = document.getElementById('dots');
@@ -65,23 +74,45 @@
   function press(k) {
     if (busy) return;
     msg.textContent = ''; msg.className = 'msg';
+    if (removeConfirmed) {removeConfirmed=false;document.getElementById('removePin').textContent='Remove PIN';}
     if (k === '⌫') { pin = pin.slice(0, -1); draw(); return; }
     if (pin.length >= 6) return;
     pin += k; draw();
     if (pin.length === 6) submit();
   }
-  function submit() {
-    busy = true;
-    fetch('/pin/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin }) })
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        if (j.ok) { msg.textContent = 'PIN saved'; msg.className = 'msg ok'; setTimeout(function () { location.href = '/'; }, 800); return; }
-        busy = false; pin = ''; draw(); msg.textContent = j.error || 'Error';
-      })
-      .catch(function () { busy = false; pin = ''; draw(); msg.textContent = 'Error'; });
+  function setBusy(value){
+    busy=value;
+    document.querySelectorAll('.pad button:not(.blank), #removePin').forEach(b=>b.disabled=value);
   }
-  function removePin() {
-    fetch('/pin/clear', { method: 'POST' }).then(function () { location.href = '/'; });
+  async function pinRequest(url,payload){
+    var controller=new AbortController(), timer=setTimeout(()=>controller.abort(),8000);
+    try{
+      var options={method:'POST',signal:controller.signal,redirect:'error'};
+      if(payload){options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(payload);}
+      var response=await fetch(url,options), data=await response.json();
+      if(!response.ok || data.ok!==true || controller.signal.aborted)throw Error(data.error||'Request not confirmed');
+      return true;
+    }finally{clearTimeout(timer);}
+  }
+  async function submit(){
+    if(busy)return;
+    setBusy(true);
+    try{
+      await pinRequest('/pin/set',{pin:pin});
+      pin='';draw();msg.textContent='PIN saved';msg.className='msg ok';
+      setTimeout(()=>location.href='/',800);
+    }catch(e){pin='';draw();msg.textContent='PIN update not confirmed';msg.className='msg';setBusy(false);}
+  }
+  var removeConfirmed=false;
+  async function removePin(){
+    if(busy)return;
+    var btn=document.getElementById('removePin');
+    if(!removeConfirmed){
+      removeConfirmed=true;btn.textContent='Confirm removal';msg.textContent='Remote access will be closed.';return;
+    }
+    removeConfirmed=false;btn.textContent='Remove PIN';setBusy(true);
+    try{await pinRequest('/pin/clear');location.href='/';}
+    catch(e){msg.textContent='PIN removal not confirmed';msg.className='msg';setBusy(false);}
   }
   draw();
 </script>

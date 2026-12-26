@@ -6,18 +6,18 @@
 <title>Fennec — Locked</title>
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; height:100%; background:#0d1117; color:#e6edf3;
+  html,body { margin:0; height:100%; overflow:hidden; background:#0d1117; color:#e6edf3;
     font-family:-apple-system,Segoe UI,Roboto,sans-serif; }
   .wrap { height:100%; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; gap:14px; }
-  .logo { width:64px; height:64px; object-fit:contain; opacity:.9; }
+    justify-content:center; gap:5px; padding:4px; }
+  .logo { width:42px; height:42px; object-fit:contain; opacity:.9; }
   .title { font-size:15px; color:#8b949e; }
   .dots { display:flex; gap:12px; height:16px; }
   .dot { width:14px; height:14px; border-radius:50%; border:2px solid #30363d; }
   .dot.on { background:#01F994; border-color:#01F994; }
   .err { color:#f85149; font-size:13px; height:16px; }
-  .pad { display:grid; grid-template-columns:repeat(3,64px); gap:10px; }
-  .key { height:50px; border-radius:12px; background:#161b22; border:1px solid #30363d;
+  .pad { display:grid; grid-template-columns:repeat(3,64px); gap:5px; }
+  .key { height:44px; border-radius:12px; background:#161b22; border:1px solid #30363d;
     color:#e6edf3; font-size:22px; font-weight:600; }
   .key:active { background:#21262d; }
   .key.blank { background:none; border:none; }
@@ -55,18 +55,19 @@
     pin += k; draw();
     if (pin.length === 6) submit();
   }
-  function submit() {
-    busy = true;
-    fetch('/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin }) })
-      .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
-      .then(function (o) {
-        if (o.j.ok) { location.href = '/'; return; }
-        busy = false; pin = ''; draw();
-        err.textContent = o.s === 429 ? ('Too many tries, wait ' + (o.j.wait || 30) + 's') : 'Wrong PIN';
-        var w = document.getElementById('wrap');
-        w.classList.add('shake'); setTimeout(function () { w.classList.remove('shake'); }, 300);
-      })
-      .catch(function () { busy = false; pin = ''; draw(); err.textContent = 'Error'; });
+  async function submit(){
+    if(busy)return;
+    busy=true;
+    var controller=new AbortController(), timer=setTimeout(()=>controller.abort(),8000);
+    try{
+      var r=await fetch('/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:pin}),signal:controller.signal,redirect:'error'});
+      var j=await r.json();
+      if(controller.signal.aborted)throw Error('Unconfirmed');
+      if(r.ok && j.ok===true){pin='';draw();location.href='/';return;}
+      err.textContent=r.status===429?'Too many tries, wait '+(j.wait||30)+'s':r.status===401?'Wrong PIN':j.error||'Request not confirmed';
+      var w=document.getElementById('wrap');w.classList.add('shake');setTimeout(()=>w.classList.remove('shake'),300);
+    }catch(e){err.textContent='Request not confirmed';}
+    finally{clearTimeout(timer);busy=false;pin='';draw();}
   }
   draw();
 </script>

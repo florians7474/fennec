@@ -64,6 +64,9 @@ jobs:
       - name: Verify Mole defensive states and stop acknowledgement (mock only)
         run: FENNEC_ROOT=. python3 -B qa/pi5/test_mole_safety.py
 
+      - name: Verify Power menu defensive settings and password helper (mock only)
+        run: FENNEC_ROOT=. python3 -B qa/pi5/test_power_safety.py
+
       - name: Smoke test routes and logic
         run: python tests/smoke.py
 

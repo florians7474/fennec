@@ -146,20 +146,26 @@
 
     .pwr-overlay { display:none; position:absolute; inset:0; z-index:60;
       background:rgba(0,0,0,.72); align-items:center; justify-content:center; }
-    .pwr-box { width:300px; background:#161b22; border:1px solid #30363d; border-radius:16px;
-      padding:16px; display:flex; flex-direction:column; gap:9px; text-align:center; }
+    .pwr-box { width:300px; max-width:calc(100% - 12px); background:#161b22; border:1px solid #30363d; border-radius:16px;
+      padding:10px; display:flex; flex-direction:column; gap:5px; text-align:center; }
     .pwr-title { font-size:15px; font-weight:700; color:#e6edf3; margin-bottom:1px; }
     .pwr-btns { display:flex; gap:9px; }
-    .pwr-act { flex:1; padding:11px 0; border:none; border-radius:10px; font-size:13px; font-weight:700; color:#fff; }
+    .pwr-act { flex:1; min-height:44px; padding:8px 0; border:none; border-radius:10px; font-size:13px; font-weight:700; color:#fff; }
     .pwr-reboot { background:#1f6feb; }
     .pwr-off { background:#da3633; }
-    .pwr-cancel { padding:11px 0; border:1px solid #30363d; border-radius:10px; background:transparent; color:#8b949e; font-size:13px; }
+    .pwr-cancel { min-height:44px; padding:8px 0; border:1px solid #30363d; border-radius:10px; background:transparent; color:#8b949e; font-size:13px; }
     .pwr-lock { background:#238636; }
     .pwr-rotate { background:#6e40c9; }
     .pwr-pin { background:#374151; }
     .pwr-logs { background:#44506b; }
     .pwr-pass { background:#374151; }
     .pwr-access { background:#216e7a; }
+    .pwr-actions { display:flex; flex-direction:column; gap:5px; }
+    .pwr-actions[hidden], #pwr-confirm-panel[hidden] { display:none; }
+    #pwr-confirm-panel { display:flex; flex-direction:column; gap:8px; }
+    .pwr-confirm-note { font-size:12px; color:#b3bdc8; }
+    .pwr-act:disabled, .pwr-cancel:disabled { opacity:.55; }
+    .pwr-box button:focus-visible { outline:2px solid #01F994; outline-offset:1px; }
 
     /* Lock screen (nomadic use: ignore accidental touches while in a bag) */
     .lock-overlay { display:none; position:absolute; inset:0; z-index:100;
@@ -293,6 +299,7 @@
   <div id="pwrdlg" class="pwr-overlay">
     <div class="pwr-box">
       <div class="pwr-title" role="status">Power</div>
+      <div class="pwr-actions" id="pwr-actions">
       <div class="pwr-btns">
         <button class="pwr-act pwr-lock" onclick="lockScreen()">Lock screen</button>
         <button class="pwr-act pwr-rotate" onclick="rotateScreen(this)">Rotate screen</button>
@@ -311,7 +318,12 @@
         <button class="pwr-act pwr-reboot" onclick="doPower('reboot', this)">Reboot</button>
         <button class="pwr-act pwr-off" onclick="doPower('poweroff', this)">Shut down</button>
       </div>
-      <button class="pwr-cancel" onclick="document.getElementById('pwrdlg').style.display='none'">Cancel</button>
+      </div>
+      <div id="pwr-confirm-panel" hidden>
+        <p class="pwr-confirm-note">The device will stop its current activity.</p>
+        <button class="pwr-act" id="pwr-confirm" onclick="confirmPower()">Confirm</button>
+      </div>
+      <button class="pwr-cancel" onclick="cancelPower()">Cancel</button>
     </div>
   </div>
 
@@ -328,18 +340,45 @@
   </div>
 
   <script>
+    let powerChoice = null, powerPending = false;
     function showPower() {
+      if (powerPending) return;
       const dialog = document.getElementById('pwrdlg');
       dialog.querySelector('.pwr-title').textContent = 'Power';
+      document.getElementById('pwr-actions').hidden = false;
+      document.getElementById('pwr-confirm-panel').hidden = true;
+      document.getElementById('pwr-confirm').disabled = false;
+      document.getElementById('pwr-confirm').className = 'pwr-act';
+      dialog.querySelectorAll('button').forEach(button => button.disabled = false);
+      powerChoice = null;
       dialog.style.display = 'flex';
     }
-
-    async function doPower(action, btn) {
-      if (btn.disabled) return;
-      const box = btn.closest('.pwr-box');
+    function cancelPower() {
+      if (powerPending) return;
+      powerChoice = null;
+      document.getElementById('pwrdlg').style.display = 'none';
+    }
+    function doPower(action, btn) {
+      if (powerPending || btn.disabled || !['reboot','poweroff'].includes(action)) return;
+      powerChoice = action;
+      const dialog = document.getElementById('pwrdlg');
+      dialog.querySelector('.pwr-title').textContent = action === 'reboot' ? 'Reboot Fennec?' : 'Shut down Fennec?';
+      document.getElementById('pwr-actions').hidden = true;
+      document.getElementById('pwr-confirm-panel').hidden = false;
+      const confirm = document.getElementById('pwr-confirm');
+      confirm.textContent = action === 'reboot' ? 'Confirm reboot' : 'Confirm shutdown';
+      confirm.className = 'pwr-act ' + (action === 'reboot' ? 'pwr-reboot' : 'pwr-off');
+    }
+    async function confirmPower() {
+      if (powerPending || powerChoice === null) return;
+      const action = powerChoice;
+      powerChoice = null;
+      powerPending = true;
+      const box = document.querySelector('.pwr-box');
       const title = box.querySelector('.pwr-title');
-      const buttons = box.querySelectorAll('button');
-      buttons.forEach(button => button.disabled = true);
+      const confirm = document.getElementById('pwr-confirm');
+      const cancel = box.querySelector('.pwr-cancel');
+      confirm.disabled = cancel.disabled = true;
       title.textContent = 'Sending request…';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 22000);
@@ -347,22 +386,41 @@
         const response = await fetch('/power/' + action, {
           method: 'POST', signal: controller.signal, redirect: 'error'
         });
-        if (response.status !== 204) throw new Error('Unconfirmed');
+        if (response.status !== 204 || controller.signal.aborted) throw new Error('Unconfirmed');
         title.textContent = action === 'reboot' ? 'Reboot requested' : 'Shutdown requested';
       } catch {
         title.textContent = 'Power request unconfirmed';
       } finally {
         clearTimeout(timer);
-        buttons.forEach(button => button.disabled = false);
+        powerPending = false;
+        cancel.disabled = false;
       }
     }
 
-    // Flip the screen 180° (software). Instant and reversible: toggle, reload.
-    function rotateScreen(btn) {
-      btn.disabled = true;
-      fetch('/rotate/toggle', { method: 'POST' })
-        .then(function () { location.reload(); })
-        .catch(function () { location.reload(); });
+    // Four software orientations. Reload only after a confirmed update.
+    async function rotateScreen(btn) {
+      if (btn.disabled || powerPending) return;
+      const dialog = document.getElementById('pwrdlg');
+      const title = dialog.querySelector('.pwr-title');
+      const buttons = dialog.querySelectorAll('button');
+      buttons.forEach(b => b.disabled = true);
+      powerPending = true;
+      title.textContent = 'Rotating…';
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await fetch('/rotate/toggle', {method:'POST', signal:controller.signal, redirect:'error'});
+        const data = await response.json();
+        if (!response.ok || data.ok !== true || ![0,90,180,270].includes(data.rotation) || controller.signal.aborted)
+          throw new Error('Unconfirmed');
+        location.reload();
+      } catch {
+        title.textContent = 'Rotation not confirmed';
+      } finally {
+        clearTimeout(timer);
+        powerPending = false;
+        buttons.forEach(b => b.disabled = false);
+      }
     }
 
     // Lock screen: full-screen overlay that swallows accidental touches (bag),

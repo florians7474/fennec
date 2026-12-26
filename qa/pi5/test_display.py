@@ -99,7 +99,7 @@ class Display(unittest.TestCase):
     def test_mascots_present(self):
         self.assertTrue(self.p.locator('.app img').evaluate_all('els=>els.length===8 && els.every(e=>e.complete && e.naturalWidth>0)'))
     def test_menu(self):
-        self.p.tap('.power');self.bounds('#pwrdlg button')
+        self.p.tap('.power');self.bounds('#pwrdlg button:visible')
         self.p.tap('.pwr-cancel')
         self.assertTrue(self.p.locator('#pwrdlg').is_hidden())
     def lock(self):
@@ -237,7 +237,7 @@ class Display(unittest.TestCase):
         self.assertEqual(self.p.locator('.app.on').count(),0,'earlier response superseded newer UI state')
     def test_power_failure_can_be_dismissed(self):
         # Mock fetch above always returns 503 for POST. All navigation is blocked.
-        self.p.tap('.power');self.p.tap('.pwr-reboot')
+        self.p.tap('.power');self.p.tap('.pwr-reboot');self.p.tap('#pwr-confirm')
         self.p.wait_for_timeout(350)
         self.assertTrue(self.p.locator('.pwr-cancel').is_visible() or self.p.locator('#pwrdlg').is_hidden(),
                         'simulated failure left the launcher stuck in progress')

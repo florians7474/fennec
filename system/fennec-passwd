@@ -7,14 +7,17 @@ and only then sets the new one with chpasswd. Passwords are never passed on the
 command line (they would show up in the process list); they stay on stdin.
 
 Output: prints "OK" and exits 0 on success. On failure it prints one of
-"BAD_CURRENT", "TOO_SHORT", "SAME", "NO_USER" or "ERROR" and exits non-zero.
+"BAD_CURRENT", "TOO_SHORT", "SAME", "NO_USER", "INVALID" or "ERROR" and exits non-zero.
 """
-import crypt
+import ctypes
+import hmac
+import pwd
 import os
 import subprocess
 import sys
 
 MIN_LEN = 6
+MAX_LEN = 1024
 
 
 def shadow_hash(user):
@@ -29,17 +32,43 @@ def shadow_hash(user):
     return None
 
 
+def verify_current(current, stored):
+    """Use the system password-hash implementation, including its supported formats.
+
+    Linux libcrypt remains available independently of Python's removed crypt module.
+    This one-shot helper performs a single verification; no shared static buffer.
+    """
+    lib = ctypes.CDLL("libcrypt.so.1")
+    fn = lib.crypt
+    fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    fn.restype = ctypes.c_char_p
+    calculated = fn(current.encode("utf-8"), stored.encode("ascii"))
+    if not calculated or calculated.startswith(b"*"):
+        return False
+    return hmac.compare_digest(calculated, stored.encode("ascii"))
+
+
 def main():
-    # The account to change is the one that invoked sudo (the Fennec user),
-    # never root. Fall back to "fennec" if SUDO_USER is not set.
-    user = os.environ.get("SUDO_USER") or "fennec"
-    if user == "root" or "/" in user or "\0" in user:
+    # Only the actual non-root sudo caller's account can be changed.
+    user = os.environ.get("SUDO_USER")
+    try:
+        if not user or any(c in user for c in (":", "/", "\0", "\r", "\n")):
+            raise ValueError()
+        account = pwd.getpwnam(user)
+        if account.pw_uid == 0 or account.pw_uid != int(os.environ.get("SUDO_UID", "-1")):
+            raise ValueError()
+    except (KeyError, ValueError, OSError):
         print("NO_USER")
         return 1
-
-    data = sys.stdin.read().split("\n")
-    current = data[0] if len(data) > 0 else ""
-    new = data[1] if len(data) > 1 else ""
+    # Exactly two newline-delimited values from the existing launcher protocol.
+    data = sys.stdin.read(2 * MAX_LEN + 3).split("\n")
+    if len(data) != 3 or data[-1] != "":
+        print("INVALID")
+        return 1
+    current, new = data[:2]
+    if any(len(value) > MAX_LEN or any(c in value for c in ("\r", "\n", "\0")) for value in (current, new)):
+        print("INVALID")
+        return 1
 
     if len(new) < MIN_LEN:
         print("TOO_SHORT")
@@ -53,13 +82,18 @@ def main():
         # No usable hash to verify against.
         print("NO_USER")
         return 1
-    if crypt.crypt(current, h) != h:
+    try:
+        valid = verify_current(current, h)
+    except (OSError, ValueError, UnicodeError, AttributeError):
+        print("ERROR")
+        return 1
+    if not valid:
         print("BAD_CURRENT")
         return 1
 
     try:
         p = subprocess.run(
-            ["chpasswd"],
+            ["/usr/sbin/chpasswd"],
             input="%s:%s\n" % (user, new),
             text=True, capture_output=True, timeout=10,
         )
