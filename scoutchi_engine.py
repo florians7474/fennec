@@ -154,11 +154,13 @@ def is_active():
         state = r.stdout.strip()
         if r.returncode == 0 and state == "active":
             return True
-        if r.returncode == 3 and state == "inactive":
+        # inactive, failed and dead all mean the service is not running, so an
+        # explicit stop is confirmed. Only transitional/unknown states stay None.
+        if state in ("inactive", "failed", "dead"):
             return False
     except Exception:
         pass
-    return None  # failed or ambiguous query is not confirmed idle
+    return None  # activating/deactivating/unknown or query error: not confirmed
 
 
 def start(mode="wide", target=None):
