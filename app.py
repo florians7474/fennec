@@ -1600,8 +1600,11 @@ def mirage_observations():
 
 
 def mirage_portal_locked():
+    # Lock the portal only while a unit is actually running (busy). A failed or
+    # stopped AP reads as "unknown"/"idle" and is not serving the page, so
+    # editing it then is safe and must not be blocked.
     states = mirage_observations()
-    return any(states.get(unit) != "idle" for unit in
+    return any(states.get(unit) == "busy" for unit in
                ("fennec-mirage.service", "fennec-mirage-deauth.service"))
 
 
