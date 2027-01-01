@@ -3294,6 +3294,8 @@ def scoutchi_toggle():
         stop(app_state["active_mode"])
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
+    if raton_engine.crack_state.get("active"):
+        raton_engine.stop()
     _require_activity_idle("scoutchi")
     if scoutchi_engine.start("wide"):
         app_state["active_mode"] = "scoutchi"
