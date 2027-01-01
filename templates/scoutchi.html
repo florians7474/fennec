@@ -26,12 +26,11 @@
     .barbody { flex:1 1 auto; min-height:0; width:100%; max-width:960px; align-self:center;
                overflow-y:auto; overflow-x:hidden; padding:8px 12px 12px; overscroll-behavior:contain; }
 
-    .controls { display:flex; gap:8px; align-items:center; }
-    .controls .lead { font-size:12px; color:#8b949e; flex:1; }
+    .lead { font-size:12px; color:#c7d0da; margin:2px 0 8px; }
     .startbtn { border:0.5px solid #2b6d3f; background:#13261a; color:#7bd88f; border-radius:8px;
-                padding:8px 18px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit;
+                padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit;
                 text-decoration:none; display:inline-flex; align-items:center; justify-content:center;
-                min-width:88px; min-height:44px; flex:0 0 auto; }
+                min-width:72px; min-height:40px; flex:0 0 auto; }
     .startbtn.stop { border-color:#7a1f1f; background:#2a1414; color:#f0999b; }
     .startbtn.off { color:#8b949e; border-color:#30363d; background:#161b22; cursor:default; }
 
@@ -44,7 +43,7 @@
     .scoutchiband .sbtext { flex:1; min-width:0; }
     .sstatus { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#b3bdc8; }
     .confirmed-active .sstatus { color:#7bd88f; }
-    .ssub { font-size:10px; color:#8b949e; margin-top:1px; }
+    .ssub { font-size:12px; color:#aeb9c6; margin-top:2px; }
     .deauth { flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; font-size:11px;
               color:#e3b341; background:#241a00; border:0.5px solid #5a4a10; border-radius:999px;
               padding:4px 10px; }
@@ -55,11 +54,11 @@
     .chip.on { background:#11261a; border:0.5px solid #2b6d3f; color:#bfe9c9; }
     .chip.on .d { width:6px; height:6px; border-radius:50%; background:#2ea043; }
     .chip.add { border:1px dashed #3a4150; color:#8b949e; }
-    .adapthint { font-size:10px; color:#aab2bd; margin-top:6px; display:none; }
+    .adapthint { font-size:12px; color:#aeb9c6; margin-top:6px; display:none; }
 
     .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px; }
-    .card { background:#161b22; border-radius:8px; padding:6px 10px; min-width:0; }
-    .card .n { font-size:10px; color:#8b949e; } .card .v { font-size:19px; font-weight:600; }
+    .card { background:#161b22; border-radius:8px; padding:8px 10px; min-width:0; text-align:center; }
+    .card .n { font-size:12px; color:#aeb9c6; margin-top:4px; } .card .v { font-size:27px; font-weight:600; line-height:1; }
 
     .section-label { font-size:11px; color:#aab2bd; margin:12px 2px 5px; display:flex; justify-content:space-between; }
     .cap { display:flex; align-items:center; gap:8px; background:#161b22;
@@ -72,7 +71,7 @@
     .cap .nm span.sn { background:#21262d; color:#8b949e; }
     .cap .bs { font-family:ui-monospace,Consolas,monospace; font-size:10px; color:#8b949e; flex:0 0 auto; }
     .notice { margin-top:8px; border-radius:8px; padding:8px 10px; color:#f0c478; background:#241a00; font-size:12px; }
-    #sessionAge { font-size:10px; color:#b3bdc8; margin-top:2px; }
+    #sessionAge { font-size:12px; color:#aeb9c6; margin-top:2px; }
     .historylink { display:inline-flex; min-height:44px; align-items:center; color:#e6edf3; text-decoration:none; padding:8px 12px; border:1px solid #30363d; border-radius:8px; font-size:12px; }
     .empty { color:#8b949e; font-size:13px; text-align:center; margin-top:26px; line-height:1.7; }
   </style>
@@ -85,14 +84,11 @@
     <img class="tete" src="/static/scoutchi.png" alt="">
     <div class="title">Scoutchi</div>
     <a class="historylink" href="/scoutchi/history">History</a>
-    <span class="pill unknown" id="status" role="status">Checking…</span>
+    <a class="startbtn stop" id="startbtn" role="link" aria-disabled="false" href="/scoutchi/toggle?intent=stop">Confirm stop</a>
   </div>
 
   <div class="barbody kiosk-scroll">
-    <div class="controls">
-      <div class="lead" id="lead">Waiting for a confirmed status.</div>
-      <a class="startbtn stop" id="startbtn" role="link" aria-disabled="false" href="/scoutchi/toggle?intent=stop">Confirm stop</a>
-    </div>
+    <div class="lead" id="lead">Waiting for a confirmed status.</div>
 
     <div class="notice" id="actionNotice" role="status" hidden></div>
     {% if not history_available|default(true) %}
@@ -112,9 +108,9 @@
     <div class="adapthint" id="adapthint">A 2nd adapter needs a powered USB hub — the Pi can't power two at once.</div>
 
     <div class="cards">
-      <div class="card"><div class="n">Handshakes</div><div class="v" id="c-hs">—</div></div>
-      <div class="card"><div class="n">PMKID</div><div class="v" id="c-pm">—</div></div>
-      <div class="card"><div class="n">APs seen</div><div class="v" id="c-ap">—</div></div>
+      <div class="card"><div class="v" id="c-hs">—</div><div class="n">Handshakes</div></div>
+      <div class="card"><div class="v" id="c-pm">—</div><div class="n">PMKID</div></div>
+      <div class="card"><div class="v" id="c-ap">—</div><div class="n">APs seen</div></div>
     </div>
 
     <div class="section-label"><span>Live captures</span><span>feeds Sly &rarr;</span></div>
@@ -179,8 +175,6 @@
       band.classList.toggle('confirmed-active',active && !document.hidden);
     }
     function showUnavailable(message){
-      var st=document.getElementById('status');
-      st.className='pill unknown'; st.textContent='Unknown';
       controlState(true,true,true);
       document.getElementById('lead').textContent=message;
       document.getElementById('sstatus').textContent='Status unavailable.';
@@ -201,9 +195,6 @@
     }
 
     function render(s){
-      var st = document.getElementById('status');
-      st.className = 'pill ' + (s.active?'on':'idle');
-      st.textContent = s.active ? 'Active' : 'Idle';
       document.getElementById('sstatus').textContent=s.active?'Activity confirmed.':'Idle.';
       document.getElementById('ssub').textContent=s.active?'Last confirmed status.':'Stored counters; not a current session.';
       updateFace(s.active);
@@ -222,7 +213,6 @@
 
       if(s.stop_pending === true && !s.active){
         document.getElementById('lead').textContent = 'Previous start was not confirmed. Confirm stop before retrying.';
-        st.className='pill unknown'; st.textContent='Pending';
       }
       document.getElementById('slots').innerHTML = chip(ads[0]||null, 0) + chip(ads[1]||null, 1);
       // Two power-hungry adapters exceed the Pi's USB budget, so warn until a 2nd is in.
