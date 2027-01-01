@@ -59,6 +59,10 @@
     .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px; }
     .card { background:#161b22; border-radius:8px; padding:8px 10px; min-width:0; text-align:center; }
     .card .n { font-size:12px; color:#aeb9c6; margin-top:4px; } .card .v { font-size:27px; font-weight:600; line-height:1; }
+    .card .v.hit { color:#7bd88f; }
+    .card .v.pulse { animation:pop .45s ease; }
+    @keyframes pop { 0%,100%{transform:scale(1)} 30%{transform:scale(1.18)} }
+    @media (prefers-reduced-motion: reduce){ .card .v.pulse{ animation:none; } }
 
     .section-label { font-size:11px; color:#aab2bd; margin:12px 2px 5px; display:flex; justify-content:space-between; }
     .cap { display:flex; align-items:center; gap:8px; background:#161b22;
@@ -119,6 +123,18 @@
 
   <script>
     function esc(s){ var d=document.createElement('div'); d.textContent=s==null?'':s; return d.innerHTML; }
+
+    var lastCounts = {};
+    function setCount(id, val, key){
+      var el = document.getElementById(id);
+      var prev = lastCounts[key];
+      el.textContent = val;
+      el.classList.toggle('hit', val > 0);
+      if(typeof prev === 'number' && val > prev){
+        el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+      }
+      lastCounts[key] = val;
+    }
 
     var FACES = {
       idle: ["/static/scoutchi6.png"],
@@ -184,7 +200,8 @@
       showSessionAge(false);
       document.getElementById('slots').textContent='';
       document.getElementById('adapthint').style.display='none';
-      ['c-hs','c-pm','c-ap'].forEach(function(id){document.getElementById(id).textContent='—';});
+      ['c-hs','c-pm','c-ap'].forEach(function(id){var el=document.getElementById(id);el.textContent='—';el.classList.remove('hit','pulse');});
+      lastCounts={};
       document.getElementById('deauthpill').style.display='none';
       document.getElementById('list').innerHTML='<div class="empty">Status unavailable.</div>';
     }
@@ -220,13 +237,14 @@
       var dp = document.getElementById('deauthpill');
       if(s.stats_available === false){
         document.getElementById('ssub').textContent='Statistics unavailable.';
-        ['c-hs','c-pm','c-ap'].forEach(function(id){document.getElementById(id).textContent='—';});
+        ['c-hs','c-pm','c-ap'].forEach(function(id){var el=document.getElementById(id);el.textContent='—';el.classList.remove('hit','pulse');});
+        lastCounts={};
         dp.style.display='none';
         document.getElementById('list').innerHTML='<div class="empty">Statistics unavailable.</div>';
         return;
       }
-      document.getElementById('c-hs').textContent = s.handshakes||0;
-      document.getElementById('c-pm').textContent = s.pmkid||0;
+      setCount('c-hs', s.handshakes||0, 'hs');
+      setCount('c-pm', s.pmkid||0, 'pm');
       document.getElementById('c-ap').textContent = s.aps||0;
 
       if(s.active && (s.deauth||0) > 0){
