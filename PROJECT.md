@@ -633,3 +633,25 @@ or per-record freshness guarantee. The GPS badge clears on failed, expired or
 invalid replies. The Scoutchi session summary is derived solely from existing
 central journal lifecycle entries, with incomplete or unconfirmed intervals
 visible as such. No new history store or retention policy is introduced.
+
+
+## Changelog
+
+### v1.4 — adapter handover, Scoutchi UI, Sentry hardening
+
+- Adapter handover from Sly. Mirage and Scoutchi now stop a running Sly crack
+  before they take the radio. Sly runs in-process (not a systemd unit), so the
+  generic service stop was a no-op: starting Mirage while Sly ran failed with
+  "No stop target for the selected activity", and Scoutchi was refused with
+  "Another local activity is still active". Both now stop the in-process crack
+  and wait for it to confirm stopped before the idle check, the way Sentry
+  already handed over.
+- Scoutchi screen reworked for the 480x320 panel. Start/Stop moved into the
+  header (its label and colour already carry the state, so the separate status
+  pill is gone); counters enlarged with the value above the label; raised
+  contrast on the muted sub-texts. The animated mascot band is kept. The
+  Handshakes and PMKID counters turn green and pulse when they rise, so a
+  capture reads at a glance.
+- Sentry DNS hardening. Reverse-DNS resolution moved off the state lock, so a
+  slow lookup no longer stalls snapshots, polling and capture recording. The
+  reverse-DNS cache is capped so a long Watch can't grow it without bound.
