@@ -65,6 +65,10 @@ def _rdns(ip):
     except Exception:
         name = None
     val = name if (name and not _IGNORER_DOM.search(name)) else ip
+    # Cap the cache so a long Watch can't grow it without bound (one entry per
+    # distinct destination IP). Same clear-at-limit approach as _seen_dst.
+    if len(_cache_rdns) > 2000:
+        _cache_rdns.clear()
     _cache_rdns[ip] = val
     return val
 
@@ -78,8 +82,11 @@ def _record(ip, domain):
 
 
 def _record_vpn(ip, type_, dst):
+    # Resolve before taking the lock: gethostbyaddr can block, and holding the
+    # lock through it would stall snapshots, polling and capture recording.
+    endpoint = _rdns(dst)
     with _lock:
-        _vpn[ip] = {"type": type_, "endpoint": _rdns(dst), "ip": dst,
+        _vpn[ip] = {"type": type_, "endpoint": endpoint, "ip": dst,
                     "ts": time.time()}
 
 
