@@ -1964,8 +1964,10 @@ def mirage_start(bssid):
                    "pmf": pmf}, f)
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
+    if raton_engine.crack_state.get("active"):
+        raton_engine.stop()
     current = app_state["active_mode"]
-    if current and current not in ("mirage", "vigie"):
+    if current in SERVICES and current != "mirage":
         stop(current)
     _systemctl("stop", "fennec-mirage")
     _systemctl("start", "fennec-mirage")
