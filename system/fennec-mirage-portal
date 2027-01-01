@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # Mirage portal server with credential storage.
 import http.server
-import socketserver
 import os
 import re
 import sqlite3
@@ -223,8 +222,10 @@ class H(http.server.SimpleHTTPRequestHandler):
 # Initialize the database at startup.
 init_db()
 
-socketserver.TCPServer.allow_reuse_address = True
-with socketserver.TCPServer((BIND, PORT), H) as httpd:
+# Threaded: one victim's request (including the up-to-120s aircrack password
+# check) must never block the portal for the other devices on the fake AP.
+# ThreadingHTTPServer already sets allow_reuse_address and daemon_threads.
+with http.server.ThreadingHTTPServer((BIND, PORT), H) as httpd:
     print(f"[MIRAGE] Portal server running on {BIND}:{PORT}")
     print(f"[MIRAGE] Database: {DB_PATH}")
     httpd.serve_forever()
