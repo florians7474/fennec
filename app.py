@@ -1965,7 +1965,7 @@ def mirage_start(bssid):
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
     if raton_engine.crack_state.get("active"):
-        raton_engine.stop()
+        raton_engine.stop(wait_timeout=2.0)
     current = app_state["active_mode"]
     if current in SERVICES and current != "mirage":
         stop(current)
@@ -3295,7 +3295,7 @@ def scoutchi_toggle():
     if vigie_monitor.monitor_state["active"]:
         vigie_monitor.stop()
     if raton_engine.crack_state.get("active"):
-        raton_engine.stop()
+        raton_engine.stop(wait_timeout=2.0)
     _require_activity_idle("scoutchi")
     if scoutchi_engine.start("wide"):
         app_state["active_mode"] = "scoutchi"
